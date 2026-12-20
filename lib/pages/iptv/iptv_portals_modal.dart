@@ -124,7 +124,19 @@ class _IptvPortalsModalState extends State<IptvPortalsModal>
 
   Future<void> _submitAddM3u() async {
     if (_m3uUrlCtrl.text.trim().isEmpty) return;
-    await _ctrl.addM3uFromUrl(_m3uNameCtrl.text, _m3uUrlCtrl.text.trim());
+    try {
+      await _ctrl.addM3uFromUrl(_m3uNameCtrl.text, _m3uUrlCtrl.text.trim());
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            e is FormatException ? e.message : "Couldn't load that playlist",
+          ),
+        ),
+      );
+      return;
+    }
     _m3uNameCtrl.clear();
     _m3uUrlCtrl.clear();
     setState(() => _showM3uForm = false);
@@ -244,7 +256,7 @@ class _IptvPortalsModalState extends State<IptvPortalsModal>
           // No `side`: the dialog is a pushed surface, so its own edge is the
           // radius and the scrim behind it, not a hairline drawn round a box.
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(isMobile ? ZplayRadius.md : ZplayRadius.lg),
+            borderRadius: BorderRadius.circular(ZplayLookRadius.panel),
           ),
           child: LayoutBuilder(
             builder: (context, constraints) {
@@ -415,7 +427,11 @@ class _IptvPortalsModalState extends State<IptvPortalsModal>
                   _ctrl.setScrapeSource(s);
                   setState(() {});
                 },
-                shape: const RoundedRectangleBorder(borderRadius: ZplayRadius.mdAll),
+                shape: const RoundedRectangleBorder(
+                  borderRadius: BorderRadius.all(
+                    Radius.circular(ZplayLookRadius.panel),
+                  ),
+                ),
                 color: tokens.surfaceOverlay,
                 child: Container(
                   padding: EdgeInsets.symmetric(
@@ -426,7 +442,7 @@ class _IptvPortalsModalState extends State<IptvPortalsModal>
                   // on the bar rather than a second boxed button.
                   decoration: BoxDecoration(
                     color: tokens.surfaceRaised,
-                    borderRadius: ZplayRadius.smAll,
+                    borderRadius: BorderRadius.circular(ZplayLookRadius.control),
                   ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
@@ -487,7 +503,9 @@ class _IptvPortalsModalState extends State<IptvPortalsModal>
                                     ),
                                     decoration: BoxDecoration(
                                       color: tokens.info.withValues(alpha: 0.2),
-                                      borderRadius: ZplayRadius.xsAll,
+                                      borderRadius: BorderRadius.circular(
+                                        ZplayLookRadius.tag,
+                                      ),
                                     ),
                                     child: Text(
                                       '9.6k+',
@@ -602,7 +620,7 @@ class _IptvPortalsModalState extends State<IptvPortalsModal>
               // state, not a boxed panel on the dialog.
               decoration: BoxDecoration(
                 color: tokens.accentSubtle,
-                borderRadius: ZplayRadius.smAll,
+                borderRadius: BorderRadius.circular(ZplayLookRadius.control),
               ),
               child: Wrap(
                 spacing: 8,
@@ -745,10 +763,25 @@ class _IptvPortalsModalState extends State<IptvPortalsModal>
                       labelText: 'Server URL (e.g. http://example.com:8080)',
                       isDense: true,
                       filled: true,
-                      fillColor: tokens.surfaceRaised,
-                      border: InputBorder.none,
-                      focusedBorder: UnderlineInputBorder(
-                        borderSide: tokens.hairline,
+                      fillColor: tokens.fill,
+                      contentPadding: const EdgeInsets.all(12),
+                      border: const OutlineInputBorder(
+                        borderRadius: BorderRadius.all(
+                          Radius.circular(ZplayLookRadius.control),
+                        ),
+                        borderSide: BorderSide.none,
+                      ),
+                      enabledBorder: const OutlineInputBorder(
+                        borderRadius: BorderRadius.all(
+                          Radius.circular(ZplayLookRadius.control),
+                        ),
+                        borderSide: BorderSide.none,
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: const BorderRadius.all(
+                          Radius.circular(ZplayLookRadius.control),
+                        ),
+                        borderSide: BorderSide(color: tokens.accent),
                       ),
                     ),
                   ),
@@ -763,10 +796,25 @@ class _IptvPortalsModalState extends State<IptvPortalsModal>
                             labelText: 'Username',
                             isDense: true,
                             filled: true,
-                            fillColor: tokens.surfaceRaised,
-                            border: InputBorder.none,
-                            focusedBorder: UnderlineInputBorder(
-                              borderSide: tokens.hairline,
+                            fillColor: tokens.fill,
+                            contentPadding: const EdgeInsets.all(12),
+                            border: const OutlineInputBorder(
+                              borderRadius: BorderRadius.all(
+                                Radius.circular(ZplayLookRadius.control),
+                              ),
+                              borderSide: BorderSide.none,
+                            ),
+                            enabledBorder: const OutlineInputBorder(
+                              borderRadius: BorderRadius.all(
+                                Radius.circular(ZplayLookRadius.control),
+                              ),
+                              borderSide: BorderSide.none,
+                            ),
+                            focusedBorder: OutlineInputBorder(
+                              borderRadius: const BorderRadius.all(
+                                Radius.circular(ZplayLookRadius.control),
+                              ),
+                              borderSide: BorderSide(color: tokens.accent),
                             ),
                           ),
                         ),
@@ -781,10 +829,25 @@ class _IptvPortalsModalState extends State<IptvPortalsModal>
                             labelText: 'Password',
                             isDense: true,
                             filled: true,
-                            fillColor: tokens.surfaceRaised,
-                            border: InputBorder.none,
-                            focusedBorder: UnderlineInputBorder(
-                              borderSide: tokens.hairline,
+                            fillColor: tokens.fill,
+                            contentPadding: const EdgeInsets.all(12),
+                            border: const OutlineInputBorder(
+                              borderRadius: BorderRadius.all(
+                                Radius.circular(ZplayLookRadius.control),
+                              ),
+                              borderSide: BorderSide.none,
+                            ),
+                            enabledBorder: const OutlineInputBorder(
+                              borderRadius: BorderRadius.all(
+                                Radius.circular(ZplayLookRadius.control),
+                              ),
+                              borderSide: BorderSide.none,
+                            ),
+                            focusedBorder: OutlineInputBorder(
+                              borderRadius: const BorderRadius.all(
+                                Radius.circular(ZplayLookRadius.control),
+                              ),
+                              borderSide: BorderSide(color: tokens.accent),
                             ),
                             suffixIcon: IconButton(
                               icon: Icon(
@@ -944,43 +1007,41 @@ class _IptvPortalsModalState extends State<IptvPortalsModal>
                         );
                       }
                     },
-                    builder: (context, state) => CardFocusRing(
-                      focused: state.focused,
-                      radius: ZplayRadius.smAll,
-                      child: AnimatedContainer(
-                        duration: ZplayMotion.fast,
-                        curve: ZplayMotion.standard,
-                        padding: EdgeInsets.symmetric(
-                          horizontal: isMobile ? 12 : 14,
-                          vertical: isMobile ? 10 : (isRich ? 12 : 8),
+                    builder: (context, state) => AnimatedContainer(
+                      duration: ZplayMotion.fast,
+                      curve: ZplayMotion.standard,
+                      padding: EdgeInsets.symmetric(
+                        horizontal: isMobile ? 12 : 14,
+                        vertical: isMobile ? 10 : (isRich ? 12 : 8),
+                      ),
+                      decoration: BoxDecoration(
+                        // Selection is the one accent wash. The resting row
+                        // draws nothing: structure is spacing, and the only
+                        // other mark is the focus ring. The pointer wash is
+                        // shared with focus, so a mouse and a D-pad see the
+                        // same thing.
+                        color: isSelected
+                            ? tokens.accent.withValues(
+                                alpha: ZplayOpacity.overlayHover,
+                              )
+                            : (state.highlighted
+                                ? tokens.surfaceRaised.withValues(
+                                    alpha: ZplayOpacity.overlayHover,
+                                  )
+                                : Colors.transparent),
+                        borderRadius: BorderRadius.circular(
+                          ZplayLookRadius.control,
                         ),
-                        decoration: BoxDecoration(
-                          // Selection is the one accent wash. The resting row
-                          // draws nothing: structure is spacing, and the only
-                          // other mark is `CardFocusRing`. The pointer wash is
-                          // shared with focus, so a mouse and a D-pad see the
-                          // same thing.
-                          color: isSelected
-                              ? tokens.accent.withValues(
-                                  alpha: ZplayOpacity.overlayHover,
-                                )
-                              : (state.highlighted
-                                  ? tokens.surfaceRaised.withValues(
-                                      alpha: ZplayOpacity.overlayHover,
-                                    )
-                                  : Colors.transparent),
-                          borderRadius: ZplayRadius.smAll,
-                        ),
-                        child: _buildPortalCardContent(
-                          context: context,
-                          p: p,
-                          isSelected: isSelected,
-                          isFav: isFav,
-                          isRich: isRich,
-                          showExp: showExp,
-                          showConn: showConn,
-                          isMobile: isMobile,
-                        ),
+                      ),
+                      child: _buildPortalCardContent(
+                        context: context,
+                        p: p,
+                        isSelected: isSelected,
+                        isFav: isFav,
+                        isRich: isRich,
+                        showExp: showExp,
+                        showConn: showConn,
+                        isMobile: isMobile,
                       ),
                     ),
                   );
@@ -1032,7 +1093,9 @@ class _IptvPortalsModalState extends State<IptvPortalsModal>
     bool isMobile, {
     EdgeInsets? padding,
     OutlinedBorder shape = const RoundedRectangleBorder(
-      borderRadius: ZplayRadius.smAll,
+      borderRadius: BorderRadius.all(
+        Radius.circular(ZplayLookRadius.control),
+      ),
     ),
   }) {
     return ButtonStyle(
@@ -1138,7 +1201,7 @@ class _IptvPortalsModalState extends State<IptvPortalsModal>
               padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
               decoration: BoxDecoration(
                 color: tokens.accent.withValues(alpha: 0.15),
-                borderRadius: ZplayRadius.xsAll,
+                borderRadius: BorderRadius.circular(ZplayLookRadius.tag),
               ),
               child: Text(
                 'Exp: ${p.expiry}',
@@ -1149,8 +1212,8 @@ class _IptvPortalsModalState extends State<IptvPortalsModal>
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
               decoration: BoxDecoration(
-                color: tokens.borderDefault,
-                borderRadius: ZplayRadius.xsAll,
+                color: tokens.fill,
+                borderRadius: BorderRadius.circular(ZplayLookRadius.tag),
               ),
               child: Text(
                 'Conn: ${p.activeConnections}/${p.maxConnections}',
@@ -1167,8 +1230,8 @@ class _IptvPortalsModalState extends State<IptvPortalsModal>
                     ? tokens.info.withValues(alpha: 0.15)
                     : (p.portal.source.toLowerCase().contains('reddit')
                           ? tokens.danger.withValues(alpha: 0.15)
-                          : tokens.borderDefault),
-                borderRadius: ZplayRadius.xsAll,
+                          : tokens.fill),
+                borderRadius: BorderRadius.circular(ZplayLookRadius.tag),
               ),
               child: Text(
                 p.portal.source,
@@ -1324,7 +1387,7 @@ class _IptvPortalsModalState extends State<IptvPortalsModal>
     // A remote can land here, so the filter is a `FocusableCard` like every
     // other control. The `ChoiceChip` it replaces drew a resting hairline on
     // every chip and a filled box even when unselected; now the on-filter gets
-    // the one accent wash, the off-filter is plain text, and `CardFocusRing` is
+    // the one accent wash, the off-filter is plain text, and the focus ring is
     // the only marker either way.
     return FocusableCard(
       onTap: () {
@@ -1335,42 +1398,38 @@ class _IptvPortalsModalState extends State<IptvPortalsModal>
           _portalSourceFilter = filterKey;
         });
       },
-      builder: (context, state) => CardFocusRing(
-        focused: state.focused,
-        radius: ZplayRadius.smAll,
-        child: AnimatedContainer(
-          duration: ZplayMotion.fast,
-          curve: ZplayMotion.standard,
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          decoration: BoxDecoration(
-            // On-filter: the one accent wash. Off-filter: nothing but text,
-            // with the pointer/focus wash on top so it still reads as a target.
-            color: isSelected
-                ? color.withValues(alpha: ZplayOpacity.overlayHover)
-                : (state.highlighted
-                    ? tokens.surfaceRaised.withValues(
-                        alpha: ZplayOpacity.overlayHover,
-                      )
-                    : Colors.transparent),
-            borderRadius: ZplayRadius.smAll,
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                icon,
-                size: 14,
+      builder: (context, state) => AnimatedContainer(
+        duration: ZplayMotion.fast,
+        curve: ZplayMotion.standard,
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: BoxDecoration(
+          // On-filter: the one accent wash. Off-filter: nothing but text,
+          // with the pointer/focus wash on top so it still reads as a target.
+          color: isSelected
+              ? color.withValues(alpha: ZplayOpacity.overlayHover)
+              : (state.highlighted
+                  ? tokens.surfaceRaised.withValues(
+                      alpha: ZplayOpacity.overlayHover,
+                    )
+                  : Colors.transparent),
+          borderRadius: BorderRadius.circular(ZplayLookRadius.chip),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              icon,
+              size: 14,
+              color: isSelected ? tokens.textPrimary : tokens.textEmphasis,
+            ),
+            const SizedBox(width: 6),
+            Text(
+              label,
+              style: ZplayType.caption.toStyle(
                 color: isSelected ? tokens.textPrimary : tokens.textEmphasis,
               ),
-              const SizedBox(width: 6),
-              Text(
-                label,
-                style: ZplayType.caption.toStyle(
-                  color: isSelected ? tokens.textPrimary : tokens.textEmphasis,
-                ),
-              ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );
@@ -1449,7 +1508,7 @@ class _IptvPortalsModalState extends State<IptvPortalsModal>
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
               decoration: BoxDecoration(
                 color: tokens.accentSubtle,
-                borderRadius: ZplayRadius.smAll,
+                borderRadius: BorderRadius.circular(ZplayLookRadius.control),
               ),
               child: Wrap(
                 spacing: 8,
@@ -1580,10 +1639,25 @@ class _IptvPortalsModalState extends State<IptvPortalsModal>
                       labelText: 'Playlist Name',
                       isDense: true,
                       filled: true,
-                      fillColor: tokens.surfaceRaised,
-                      border: InputBorder.none,
-                      focusedBorder: UnderlineInputBorder(
-                        borderSide: tokens.hairline,
+                      fillColor: tokens.fill,
+                      contentPadding: const EdgeInsets.all(12),
+                      border: const OutlineInputBorder(
+                        borderRadius: BorderRadius.all(
+                          Radius.circular(ZplayLookRadius.control),
+                        ),
+                        borderSide: BorderSide.none,
+                      ),
+                      enabledBorder: const OutlineInputBorder(
+                        borderRadius: BorderRadius.all(
+                          Radius.circular(ZplayLookRadius.control),
+                        ),
+                        borderSide: BorderSide.none,
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: const BorderRadius.all(
+                          Radius.circular(ZplayLookRadius.control),
+                        ),
+                        borderSide: BorderSide(color: tokens.accent),
                       ),
                     ),
                   ),
@@ -1595,10 +1669,25 @@ class _IptvPortalsModalState extends State<IptvPortalsModal>
                       labelText: 'M3U / M3U8 URL',
                       isDense: true,
                       filled: true,
-                      fillColor: tokens.surfaceRaised,
-                      border: InputBorder.none,
-                      focusedBorder: UnderlineInputBorder(
-                        borderSide: tokens.hairline,
+                      fillColor: tokens.fill,
+                      contentPadding: const EdgeInsets.all(12),
+                      border: const OutlineInputBorder(
+                        borderRadius: BorderRadius.all(
+                          Radius.circular(ZplayLookRadius.control),
+                        ),
+                        borderSide: BorderSide.none,
+                      ),
+                      enabledBorder: const OutlineInputBorder(
+                        borderRadius: BorderRadius.all(
+                          Radius.circular(ZplayLookRadius.control),
+                        ),
+                        borderSide: BorderSide.none,
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: const BorderRadius.all(
+                          Radius.circular(ZplayLookRadius.control),
+                        ),
+                        borderSide: BorderSide(color: tokens.accent),
                       ),
                     ),
                   ),
@@ -1664,37 +1753,35 @@ class _IptvPortalsModalState extends State<IptvPortalsModal>
                             );
                           }
                         },
-                        builder: (context, state) => CardFocusRing(
-                          focused: state.focused,
-                          radius: ZplayRadius.smAll,
-                          child: AnimatedContainer(
-                            duration: ZplayMotion.fast,
-                            curve: ZplayMotion.standard,
-                            padding: EdgeInsets.symmetric(
-                              horizontal: isMobile ? 12 : 14,
-                              vertical: isMobile ? 10 : 10,
+                        builder: (context, state) => AnimatedContainer(
+                          duration: ZplayMotion.fast,
+                          curve: ZplayMotion.standard,
+                          padding: EdgeInsets.symmetric(
+                            horizontal: isMobile ? 12 : 14,
+                            vertical: isMobile ? 10 : 10,
+                          ),
+                          decoration: BoxDecoration(
+                            // One accent wash for the edit selection; the
+                            // resting row draws nothing, and the wash under
+                            // the pointer is shared with focus.
+                            color: isSelected
+                                ? tokens.accent.withValues(
+                                    alpha: ZplayOpacity.overlayHover,
+                                  )
+                                : (state.highlighted
+                                    ? tokens.surfaceRaised.withValues(
+                                        alpha: ZplayOpacity.overlayHover,
+                                      )
+                                    : Colors.transparent),
+                            borderRadius: BorderRadius.circular(
+                              ZplayLookRadius.control,
                             ),
-                            decoration: BoxDecoration(
-                              // One accent wash for the edit selection; the
-                              // resting row draws nothing, and the wash under
-                              // the pointer is shared with focus.
-                              color: isSelected
-                                  ? tokens.accent.withValues(
-                                      alpha: ZplayOpacity.overlayHover,
-                                    )
-                                  : (state.highlighted
-                                      ? tokens.surfaceRaised.withValues(
-                                          alpha: ZplayOpacity.overlayHover,
-                                        )
-                                      : Colors.transparent),
-                              borderRadius: ZplayRadius.smAll,
-                            ),
-                            child: _buildM3uCardContent(
-                              context: context,
-                              pl: pl,
-                              isSelected: isSelected,
-                              isMobile: isMobile,
-                            ),
+                          ),
+                          child: _buildM3uCardContent(
+                            context: context,
+                            pl: pl,
+                            isSelected: isSelected,
+                            isMobile: isMobile,
                           ),
                         ),
                       );
@@ -1801,7 +1888,7 @@ class _IptvPortalsModalState extends State<IptvPortalsModal>
                 ),
                 decoration: BoxDecoration(
                   color: tokens.accent.withValues(alpha: 0.15),
-                  borderRadius: ZplayRadius.xsAll,
+                  borderRadius: BorderRadius.circular(ZplayLookRadius.tag),
                 ),
                 child: Text(
                   '${pl.channels.length} ch',

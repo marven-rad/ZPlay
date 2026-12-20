@@ -91,7 +91,20 @@ class _MovieSliderSectionState extends State<MovieSliderSection>
         ),
       );
     }
-    _entry.forward();
+  }
+
+  bool _entryDecided = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_entryDecided) return;
+    _entryDecided = true;
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _entry.value = 1.0;
+    } else {
+      _entry.forward();
+    }
   }
 
   @override
@@ -189,12 +202,18 @@ class _MovieSliderSectionState extends State<MovieSliderSection>
           HoverScrollRail(
             height: sizing.totalHeight,
             padding: EdgeInsets.symmetric(horizontal: sizing.sidePadding),
-            spacing: sizing.spacing,
+            spacing: HoverScrollRail.defaultSpacing,
             edgeTolerance: HoverScrollRail.exactEdgeTolerance,
             arrowStyle: RailArrowStyle.focusable,
             itemCount: widget.ranked
                 ? widget.section.movies.length.clamp(0, 10)
                 : widget.section.movies.length,
+            artFor: (index) {
+              final movie = widget.section.movies[index];
+              return widget.artwork == CardArtwork.poster
+                  ? (movie.poster ?? movie.backdrop)
+                  : (movie.backdrop ?? movie.poster);
+            },
             itemBuilder: (context, index) {
               return _enter(
                 index,

@@ -35,7 +35,7 @@ enum PillVariant {
 /// D-pad user sees on every single focus move, and it moves the label with it.
 ///
 /// So: the ring is a separate overlay drawn *over* the pill (the same
-/// [CardFocusRing] the cards use), the pill's own box is identical in every
+/// the focus ring the cards use), the pill's own box is identical in every
 /// state, and the shape is `BorderRadius.circular` past its own half-height so
 /// both ends are genuinely round.
 ///
@@ -52,7 +52,8 @@ class PillButton extends StatelessWidget {
     this.autofocus = false,
     this.expand = false,
     this.focusNode,
-  });
+    this.iconOnly = false,
+  }) : assert(!iconOnly || icon != null, 'an icon-only pill needs an icon');
 
   /// The control's text. Kept as a plain string rather than a [Widget] so every
   /// pill in the app is one label type and cannot drift into its own font.
@@ -88,6 +89,10 @@ class PillButton extends StatelessWidget {
   /// arbitrated. The details page owns the node for exactly that reason - the
   /// sweep found it opening with nothing ringed at all.
   final FocusNode? focusNode;
+
+  /// Draws only [icon], in a square the pill's own height. [label] is then the
+  /// tooltip and the screen-reader name rather than visible text.
+  final bool iconOnly;
 
   /// The height a pill presents.
   ///
@@ -145,19 +150,13 @@ class PillButton extends StatelessWidget {
         text.ceilToDouble();
   }
 
-  /// The secondary fill: a dark scrim, not a colour of its own.
-  ///
-  /// This is a wash over the artwork behind it, not a surface, so it is drawn
-  /// in [ZplayOpacity.overlayControl] rather than the 0.15 hover step. The
-  /// hover step is for washing a flat surface and has no edge over a
-  /// photograph: at 0.15 the hero's secondary action receded into the still
-  /// entirely and read as a naked text link. Dark rather than white, so the
-  /// artwork underneath keeps its own colour instead of being lifted.
-  /// A small radius, not a pill. The streaming UIs this app is measured
-  /// against draw their calls to action as crisp rounded rectangles, and a
+  /// A crisp control radius, not a pill. The streaming UIs this app is
+  /// measured against draw their calls to action as rounded rectangles, and a
   /// full pill beside square-cornered artwork read as a different design
   /// language from the cards around it.
-  static const BorderRadius _radius = ZplayRadius.xsAll;
+  static const BorderRadius _radius = BorderRadius.all(
+    Radius.circular(ZplayLookRadius.control),
+  );
 
   static Color scrim(ZplayTokens tokens) =>
       tokens.bg.withValues(alpha: ZplayOpacity.overlayControl);
@@ -224,36 +223,46 @@ class PillButton extends StatelessWidget {
           // [heightFor] outright rather than a minimum: see its doc for why the
           // height is a property of the control rather than of its label.
           height: heightFor(context),
-          width: expand ? double.infinity : null,
+          width: iconOnly
+              ? heightFor(context)
+              : (expand ? double.infinity : null),
           child: DecoratedBox(
             decoration: BoxDecoration(
               // A crisp rounded rectangle (see [_radius]). The secondary is a
-              // translucent grey plate rather than an outlined scrim: over art
-              // it reads as a quieter sibling of the white primary, and over a
-              // dark still the light fill still draws its shape without the
-              // hairline it used to need.
+              // fill token rather than an outlined scrim: over art it reads as
+              // a quieter sibling of the white primary, and over a dark still
+              // the light fill draws its shape without a hairline.
               color: isPrimary
                   ? tokens.textPrimary
-                  : Colors.white.withValues(alpha: state.hovered ? 0.28 : 0.2),
+                  : state.pressed
+                  ? tokens.fillStrong
+                  : state.hovered
+                  ? tokens.fillHover
+                  : tokens.fill,
               borderRadius: _radius,
             ),
             // The label is inset by the padding, so the pill is as wide as its
             // content plus 48 dp and exactly as tall as [heightFor].
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: _hPad),
-              child: content,
-            ),
+            child: iconOnly
+                ? Center(child: Icon(icon, size: _iconSize, color: foreground))
+                : Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: _hPad),
+                    child: content,
+                  ),
           ),
         );
 
         // The app's one focus indicator, drawn over the pill rather than around
         // it, so the ring costs the pill zero size. This is the same
-        // [CardFocusRing] the rails use - a focused control that invented its
+        // the focus ring the rails use - a focused control that invented its
         // own ring would be the second indicator in the app.
-        return CardFocusRing(
-          focused: state.focused,
-          radius: _radius,
-          child: pill,
+        if (!iconOnly) return pill;
+        // The Semantics label is the one announcement; the tooltip is for
+        // the eye only, or a screen reader reads the name twice.
+        return Tooltip(
+          message: label,
+          excludeFromSemantics: true,
+          child: Semantics(label: label, button: true, child: pill),
         );
       },
     );

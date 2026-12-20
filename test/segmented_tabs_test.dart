@@ -14,9 +14,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:zplay/services/theme/design_tokens.dart';
 import 'package:zplay/widgets/common/focusable_card.dart';
 import 'package:zplay/widgets/common/segmented_tabs.dart';
+import 'package:zplay/widgets/common/visor.dart';
+
+import 'dpad/support/focus_probe.dart';
 
 void main() {
   const options = <SegmentedTabOption<String>>[
@@ -30,8 +32,8 @@ void main() {
     void Function(String) onSelected, {
     String? semanticsLabel,
   }) =>
-      MaterialApp(
-        home: Scaffold(
+      dpadHost(
+        Scaffold(
           body: Center(
             child: SizedBox(
               width: 360,
@@ -46,20 +48,9 @@ void main() {
         ),
       );
 
-  setUp(() {
-    FocusManager.instance.highlightStrategy =
-        FocusHighlightStrategy.alwaysTraditional;
-  });
-
-  /// The one accent-filled decoration: the selection indicator.
-  Finder indicator(WidgetTester tester) {
-    final accent =
-        ZplayTokens.of(tester.element(find.byType(SegmentedTabs<String>))).accent;
-    return find.byWidgetPredicate((widget) =>
-        widget is DecoratedBox &&
-        widget.decoration is BoxDecoration &&
-        (widget.decoration as BoxDecoration).color == accent);
-  }
+  /// The one visor that is on: the selection indicator.
+  Finder indicator(WidgetTester tester) => find.byWidgetPredicate(
+      (widget) => widget is Visor && widget.on);
 
   testWidgets('a segment activates on the keys a TV remote actually sends',
       (tester) async {
@@ -70,14 +61,18 @@ void main() {
     expect(find.byType(FocusableCard), findsNWidgets(options.length),
         reason: 'segments must be built on the focus primitive');
 
-    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await enterRemoteMode(tester);
+    focusNodeOf(
+      tester,
+      find.descendant(of: find.byType(FocusableCard).first, matching: find.byType(Text)).first,
+    ).requestFocus();
     await tester.pump();
     await tester.sendKeyEvent(LogicalKeyboardKey.select);
     await tester.pump();
     expect(picked, ['all'], reason: 'select is the Android TV centre key');
 
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
-    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pump();
     expect(picked, ['all', 'movies'], reason: 'arrowRight must traverse');
@@ -112,7 +107,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(indicator(tester), findsOneWidget,
-          reason: 'exactly one segment may wear the accent fill');
+          reason: 'exactly one segment may wear the accent visor');
 
       final slot = tester.getRect(find.byType(FocusableCard).at(i));
       final mark = tester.getRect(indicator(tester));

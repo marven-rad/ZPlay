@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import '../../models/stream/stream_model.dart';
 import '../player/player_settings.dart';
+import 'notice_clip.dart';
 
 /// Production-grade HTTP/HLS/MP4 Stream Health & Liveness Checker for ZPlayHTTP.
 ///
@@ -34,15 +35,25 @@ class StreamHealthChecker {
   /// Tests if a [StreamSource] is alive and delivers a valid video/audio stream.
   ///
   /// Torrent streams (`infoHash != null`) are always considered alive by this checker.
-  static Future<bool> isAlive(StreamSource source) async {
+  static Future<bool> isAlive(StreamSource source) async =>
+      (await probe(source)).alive;
+
+  /// Overridden in tests.
+  @visibleForTesting
+  static http.Client Function() clientFactory = http.Client.new;
+
+  /// Like [isAlive], but says why a link is dead when it can: a direct file
+  /// under [NoticeClip.minRealFileBytes] is an addon's error clip, reported
+  /// with [NoticeClip.reason].
+  static Future<ProbeResult> probe(StreamSource source) async {
     // Torrents are managed by TorrServer / DHT
     if (source.infoHash != null && source.infoHash!.isNotEmpty) {
-      return true;
+      return const ProbeResult(true);
     }
 
     final rawUrl = source.url ?? source.externalUrl;
     if (rawUrl == null || rawUrl.isEmpty || !rawUrl.startsWith('http')) {
-      return false;
+      return const ProbeResult(false);
     }
 
     // Resolve complete headers (including Referer, Origin, User-Agent)
@@ -50,7 +61,14 @@ class StreamHealthChecker {
 
     // One deadline covers the whole probe, the manifest included. Only the HLS
     // walk reads it, so direct media keeps its own single-request timings.
-    return _probeUrl(rawUrl, effectiveHeaders, DateTime.now().add(_hlsDeadline));
+    final notes = _ProbeNotes(checkSize: !NoticeClip.isTrailer(source));
+    final alive = await _probeUrl(
+      rawUrl,
+      effectiveHeaders,
+      DateTime.now().add(_hlsDeadline),
+      notes,
+    );
+    return ProbeResult(alive, reason: alive ? null : notes.reason);
   }
 
   /// Probes the stream URL using a GET Range request.
@@ -61,16 +79,19 @@ class StreamHealthChecker {
   static Future<bool> _probeUrl(
     String url,
     Map<String, String> headers,
-    DateTime deadline, [
+    DateTime deadline,
+    _ProbeNotes notes, [
     int redirectCount = 0,
   ]) async {
     if (redirectCount > 5) return false;
 
-    final client = http.Client();
+    final client = clientFactory();
     try {
-      // An url that announces HLS is known before the request, so its manifest
-      // is fetched on the walk timeout instead of the direct one.
-      final timeout = isHlsUrl(url) ? _stepTimeout(deadline) : _timeout;
+      // An url that announces HLS or DASH is known before the request, so its
+      // manifest is fetched on the walk timeout instead of the direct one.
+      final isHlsFlag = isHlsUrl(url);
+      final isDashFlag = isDashUrl(url);
+      final timeout = (isHlsFlag || isDashFlag) ? _stepTimeout(deadline) : _timeout;
       if (timeout <= Duration.zero) return false;
 
       final req = _newRequest(url, headers, 'bytes=0-${_maxBytes - 1}');
@@ -85,7 +106,7 @@ class StreamHealthChecker {
           final redirectedUri = Uri.parse(url).resolve(location).toString();
           final redirectHeaders = PlayerSettings.resolveStreamHeaders(redirectedUri, headers);
           client.close();
-          return await _probeUrl(redirectedUri, redirectHeaders, deadline, redirectCount + 1);
+          return await _probeUrl(redirectedUri, redirectHeaders, deadline, notes, redirectCount + 1);
         }
         return false;
       }
@@ -98,25 +119,35 @@ class StreamHealthChecker {
       final ct = (resp.headers['content-type'] ?? '').toLowerCase();
       final cl = int.tryParse(resp.headers['content-length'] ?? '') ?? -1;
 
-      final isHls = isHlsUrl(url) || isHlsContentType(ct);
+      final isHls = isHlsFlag || isHlsContentType(ct);
+      final isDash = isDashFlag || (!isHls && isDashContentType(ct));
 
-      // Check for dead error pages (HTML/JSON/XML)
-      if (!isHls && _isDeadContentType(ct)) {
+      // Check for dead error pages (HTML/JSON/XML). A DASH manifest is XML
+      // itself, so it is read and judged on its content instead.
+      if (!isHls && !isDash && _isDeadContentType(ct)) {
         return false;
       }
 
-      // Read initial payload bytes. A playlist is read through the whole probe
-      // window: a master lists every variant and its best entry can sit past the
-      // first chunk, and stopping early would hide the variant to walk into.
-      final readCap = isHls ? _maxBytes : _minBytes;
+      // Read initial payload bytes. A manifest is read through the whole probe
+      // window: a master playlist lists every variant and its best entry can sit
+      // past the first chunk, and stopping early would hide the variant to walk
+      // into. A DASH MPD is likewise checked for its root element, not a stub.
+      final readCap = (isHls || isDash) ? _maxBytes : _minBytes;
       final buf = <int>[];
       try {
         await for (final chunk in resp.stream.timeout(timeout)) {
           buf.addAll(chunk);
           if (buf.length >= readCap) break;
-          if (isHls && !DateTime.now().isBefore(deadline)) break;
+          if ((isHls || isDash) && !DateTime.now().isBefore(deadline)) break;
         }
       } catch (_) {}
+
+      // DASH validation: the manifest has to carry an MPD root, not an error
+      // page served under a .mpd URL.
+      if (isDash) {
+        final manifest = utf8.decode(buf, allowMalformed: true);
+        return _isDashManifest(manifest);
+      }
 
       // HLS validation: the playlist has to parse before it can be walked.
       if (isHls) {
@@ -127,6 +158,13 @@ class StreamHealthChecker {
         }
         client.close();
         return await _probeHls(url, headers, manifest, deadline);
+      }
+
+      // A direct file far smaller than any film is an addon's error clip.
+      if (notes.checkSize &&
+          NoticeClip.isTooSmall(NoticeClip.totalSize(code, resp.headers))) {
+        notes.reason = NoticeClip.reason;
+        return false;
       }
 
       if (buf.isEmpty) return false;
@@ -212,7 +250,7 @@ class StreamHealthChecker {
     final timeout = _stepTimeout(deadline);
     if (timeout <= Duration.zero) return null;
 
-    final client = http.Client();
+    final client = clientFactory();
     try {
       final req = _newRequest(url, headers, range);
       final resp = await client.send(req).timeout(timeout);
@@ -287,6 +325,27 @@ class StreamHealthChecker {
   static bool isHlsUrl(String url) {
     final path = Uri.tryParse(url)?.path.toLowerCase();
     return path != null && path.endsWith('.m3u8');
+  }
+
+  /// Whether [url] names a DASH manifest by its path, query string ignored.
+  @visibleForTesting
+  static bool isDashUrl(String url) {
+    final path = Uri.tryParse(url)?.path.toLowerCase();
+    return path != null && path.endsWith('.mpd');
+  }
+
+  /// Whether a response content type is the DASH manifest type.
+  @visibleForTesting
+  static bool isDashContentType(String contentType) {
+    return contentType.toLowerCase().contains('application/dash+xml');
+  }
+
+  /// Whether a fetched body is a DASH manifest rather than an HTML/XML error
+  /// page or a tiny stub served under a `.mpd` url.
+  static bool _isDashManifest(String manifest) {
+    final trimmed = manifest.trim();
+    if (trimmed.length < 10) return false;
+    return trimmed.contains('<MPD');
   }
 
   /// Whether a response content type is one of the HLS playlist types.
@@ -535,6 +594,25 @@ class StreamHealthChecker {
 
     return false;
   }
+}
+
+/// Verdict of [StreamHealthChecker.probe].
+class ProbeResult {
+  final bool alive;
+
+  /// Why a dead link is dead, when known: [NoticeClip.reason].
+  final String? reason;
+
+  const ProbeResult(this.alive, {this.reason});
+
+  bool get isNoticeClip => reason == NoticeClip.reason;
+}
+
+class _ProbeNotes {
+  final bool checkSize;
+  String? reason;
+
+  _ProbeNotes({required this.checkSize});
 }
 
 /// One media resource of an HLS playlist, resolved and ready to fetch.

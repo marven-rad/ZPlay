@@ -28,7 +28,9 @@ class AboutSettingsPage extends StatelessWidget {
                   height: 72,
                   decoration: BoxDecoration(
                     color: tokens.accent,
-                    borderRadius: ZplayRadius.lgAll,
+                    borderRadius: BorderRadius.circular(
+                      ZplayLookRadius.card,
+                    ),
                   ),
                   child: Icon(
                     Icons.play_arrow_rounded,
@@ -172,7 +174,7 @@ class AboutSettingsPage extends StatelessWidget {
             height: 8,
             decoration: BoxDecoration(
               color: tokens.accent,
-              borderRadius: ZplayRadius.xsAll,
+              borderRadius: BorderRadius.circular(ZplayLookRadius.tag),
             ),
           ),
           const SizedBox(width: 14),
@@ -252,7 +254,7 @@ class AboutSettingsPage extends StatelessWidget {
           const SizedBox(height: 6),
           FocusableInkWell(
             onTap: () => _openUrl('https://www.themoviedb.org'),
-            borderRadius: ZplayRadius.xsAll,
+            borderRadius: BorderRadius.circular(ZplayLookRadius.tag),
             child: Padding(
               padding: const EdgeInsets.symmetric(vertical: 4),
               child: Text(
@@ -279,7 +281,8 @@ class AboutSettingsPage extends StatelessWidget {
       title: 'GNU GPL v3.0',
       subtitle:
           'ZPlay is a modified version of PlayTorrio V3, distributed under the '
-          'GNU General Public License v3.0. Tap to read the licence.',
+          'GNU General Public License v3.0. Its remote and D-pad navigation is '
+          "ported from VyseTV by Ayman (also GPL-3.0). Tap to read the licence.",
       trailing: Icon(
         Icons.chevron_right_rounded,
         size: 20,
@@ -333,7 +336,7 @@ class _CreditTile extends StatelessWidget {
     final tokens = context.tokens;
     return FocusableInkWell(
       onTap: onTap,
-      borderRadius: ZplayRadius.mdAll,
+      borderRadius: BorderRadius.circular(ZplayLookRadius.control),
       child: Padding(
         padding: const EdgeInsets.all(14),
         child: Row(

@@ -36,6 +36,8 @@ import 'language_settings_page.dart';
 import 'about_settings_page.dart';
 import '../../services/player/player_settings.dart';
 import '../../services/p2p/p2p_settings_service.dart';
+import '../../services/playback/autoplay_settings.dart';
+import '../../services/playback/quick_play_settings.dart';
 import '../../services/scraper/builtin_providers_settings_service.dart';
 import '../../widgets/p2p/p2p_warning_dialog.dart';
 import '../../services/discord/discord_rpc_service.dart';
@@ -93,9 +95,10 @@ class _SettingsPageState extends State<SettingsPage> {
         final l10n = l10nOf(ctx);
         return Dialog(
           backgroundColor: tokens.surfaceOverlay,
-          shape: RoundedRectangleBorder(
-            borderRadius: ZplayRadius.lgAll,
-            side: tokens.hairlineStrong,
+          shape: const RoundedRectangleBorder(
+            borderRadius: BorderRadius.all(
+              Radius.circular(ZplayLookRadius.panel),
+            ),
           ),
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 480),
@@ -113,7 +116,9 @@ class _SettingsPageState extends State<SettingsPage> {
                           color: tokens.success.withValues(
                             alpha: ZplayOpacity.overlayHover,
                           ),
-                          borderRadius: ZplayRadius.smAll,
+                          borderRadius: BorderRadius.circular(
+                            ZplayLookRadius.chip,
+                          ),
                         ),
                         child: Icon(
                           Icons.backup_rounded,
@@ -170,10 +175,24 @@ class _SettingsPageState extends State<SettingsPage> {
                         color: tokens.textSecondary,
                       ),
                       filled: true,
-                      fillColor: tokens.surface,
-                      border: OutlineInputBorder(
-                        borderRadius: ZplayRadius.smAll,
-                        borderSide: BorderSide(color: tokens.borderDefault),
+                      fillColor: tokens.fill,
+                      border: const OutlineInputBorder(
+                        borderRadius: BorderRadius.all(
+                          Radius.circular(ZplayLookRadius.control),
+                        ),
+                        borderSide: BorderSide.none,
+                      ),
+                      enabledBorder: const OutlineInputBorder(
+                        borderRadius: BorderRadius.all(
+                          Radius.circular(ZplayLookRadius.control),
+                        ),
+                        borderSide: BorderSide.none,
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: const BorderRadius.all(
+                          Radius.circular(ZplayLookRadius.control),
+                        ),
+                        borderSide: BorderSide(color: tokens.accent),
                       ),
                       contentPadding: const EdgeInsets.all(12),
                     ),
@@ -188,7 +207,9 @@ class _SettingsPageState extends State<SettingsPage> {
                             foregroundColor: Colors.white,
                             padding: const EdgeInsets.symmetric(vertical: 12),
                             shape: const RoundedRectangleBorder(
-                              borderRadius: ZplayRadius.smAll,
+                              borderRadius: BorderRadius.all(
+                                Radius.circular(ZplayLookRadius.control),
+                              ),
                             ),
                           ),
                           icon: const Icon(
@@ -244,10 +265,13 @@ class _SettingsPageState extends State<SettingsPage> {
                         child: OutlinedButton.icon(
                           style: OutlinedButton.styleFrom(
                             foregroundColor: tokens.textPrimary,
-                            side: BorderSide(color: tokens.borderStrong),
+                            backgroundColor: tokens.fill,
+                            side: BorderSide.none,
                             padding: const EdgeInsets.symmetric(vertical: 12),
                             shape: const RoundedRectangleBorder(
-                              borderRadius: ZplayRadius.smAll,
+                              borderRadius: BorderRadius.all(
+                                Radius.circular(ZplayLookRadius.control),
+                              ),
                             ),
                           ),
                           icon: const Icon(
@@ -287,9 +311,10 @@ class _SettingsPageState extends State<SettingsPage> {
         final l10n = l10nOf(ctx);
         return Dialog(
           backgroundColor: tokens.surfaceOverlay,
-          shape: RoundedRectangleBorder(
-            borderRadius: ZplayRadius.lgAll,
-            side: tokens.hairlineStrong,
+          shape: const RoundedRectangleBorder(
+            borderRadius: BorderRadius.all(
+              Radius.circular(ZplayLookRadius.panel),
+            ),
           ),
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 520),
@@ -337,10 +362,24 @@ class _SettingsPageState extends State<SettingsPage> {
                         color: tokens.textDisabled,
                       ),
                       filled: true,
-                      fillColor: tokens.surface,
-                      border: OutlineInputBorder(
-                        borderRadius: ZplayRadius.smAll,
-                        borderSide: BorderSide(color: tokens.borderDefault),
+                      fillColor: tokens.fill,
+                      border: const OutlineInputBorder(
+                        borderRadius: BorderRadius.all(
+                          Radius.circular(ZplayLookRadius.control),
+                        ),
+                        borderSide: BorderSide.none,
+                      ),
+                      enabledBorder: const OutlineInputBorder(
+                        borderRadius: BorderRadius.all(
+                          Radius.circular(ZplayLookRadius.control),
+                        ),
+                        borderSide: BorderSide.none,
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: const BorderRadius.all(
+                          Radius.circular(ZplayLookRadius.control),
+                        ),
+                        borderSide: BorderSide(color: tokens.accent),
                       ),
                       contentPadding: const EdgeInsets.all(12),
                     ),
@@ -359,10 +398,24 @@ class _SettingsPageState extends State<SettingsPage> {
                         color: tokens.textSecondary,
                       ),
                       filled: true,
-                      fillColor: tokens.surface,
-                      border: OutlineInputBorder(
-                        borderRadius: ZplayRadius.smAll,
-                        borderSide: BorderSide(color: tokens.borderDefault),
+                      fillColor: tokens.fill,
+                      border: const OutlineInputBorder(
+                        borderRadius: BorderRadius.all(
+                          Radius.circular(ZplayLookRadius.control),
+                        ),
+                        borderSide: BorderSide.none,
+                      ),
+                      enabledBorder: const OutlineInputBorder(
+                        borderRadius: BorderRadius.all(
+                          Radius.circular(ZplayLookRadius.control),
+                        ),
+                        borderSide: BorderSide.none,
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: const BorderRadius.all(
+                          Radius.circular(ZplayLookRadius.control),
+                        ),
+                        borderSide: BorderSide(color: tokens.accent),
                       ),
                       contentPadding: const EdgeInsets.all(12),
                     ),
@@ -418,7 +471,9 @@ class _SettingsPageState extends State<SettingsPage> {
                             vertical: 10,
                           ),
                           shape: const RoundedRectangleBorder(
-                            borderRadius: ZplayRadius.smAll,
+                            borderRadius: BorderRadius.all(
+                              Radius.circular(ZplayLookRadius.control),
+                            ),
                           ),
                         ),
                         child: Text(
@@ -623,7 +678,11 @@ class _SettingsPageState extends State<SettingsPage> {
         final l10n = l10nOf(ctx);
         return AlertDialog(
           backgroundColor: tokens.surfaceOverlay,
-          shape: const RoundedRectangleBorder(borderRadius: ZplayRadius.lgAll),
+          shape: const RoundedRectangleBorder(
+            borderRadius: BorderRadius.all(
+              Radius.circular(ZplayLookRadius.panel),
+            ),
+          ),
           title: Text(
             l10n.settingsClearCacheConfirmTitle,
             style: ZplayType.title.toStyle(color: tokens.textPrimary),
@@ -881,6 +940,39 @@ class _SettingsPageState extends State<SettingsPage> {
                                           .trim(),
                                 onTap: () =>
                                     _navigateTo(const VideoSettingsPage()),
+                              );
+                            },
+                          ),
+                          ValueListenableBuilder<bool>(
+                            valueListenable: QuickPlaySettings.enabled,
+                            builder: (context, quickPlay, _) {
+                              return _SettingsSwitchRow(
+                                icon: Icons.play_circle_rounded,
+                                iconColor: quickPlay
+                                    ? tokens.accent
+                                    : tokens.textSecondary,
+                                title:
+                                    'Play instantly (pick the best source automatically)',
+                                subtitle:
+                                    'Play starts the best source right away. You can still choose a source.',
+                                value: quickPlay,
+                                onChanged: QuickPlaySettings.setEnabled,
+                              );
+                            },
+                          ),
+                          ValueListenableBuilder<bool>(
+                            valueListenable: AutoplaySettings.enabled,
+                            builder: (context, autoplay, _) {
+                              final l = l10nOf(context);
+                              return _SettingsSwitchRow(
+                                icon: Icons.skip_next_rounded,
+                                iconColor: autoplay
+                                    ? tokens.accent
+                                    : tokens.textSecondary,
+                                title: l.settingsAutoplayNext,
+                                subtitle: l.settingsAutoplayNextHint,
+                                value: autoplay,
+                                onChanged: AutoplaySettings.setEnabled,
                               );
                             },
                           ),
@@ -1317,7 +1409,7 @@ class _SettingsSwitchRow extends StatelessWidget {
     // the defect that conversion left behind on this row.
     //
     // The switch used to be the only focus node here, so a remote landed on a
-    // 40 px thumb at the far edge of the surface, `CardFocusRing` never drew,
+    // 40 px thumb at the far edge of the surface, the focus ring never drew,
     // and this - the row a person reaches specifically to ask "is adult content
     // on?" - was the one row focus could not mark. Activation is the row's, via
     // `ActivateIntent`, and runs the same [onChanged] the switch runs, so the
@@ -1329,11 +1421,7 @@ class _SettingsSwitchRow extends StatelessWidget {
         color: Colors.transparent,
         child: InkWell(
           onTap: () => onChanged(!value),
-          child: CardFocusRing(
-            focused: state.focused,
-            radius: ZplayRadius.smAll,
-            child: _row(context, highlighted: state.highlighted),
-          ),
+          child: _row(context, highlighted: state.highlighted),
         ),
       ),
     );
@@ -1575,29 +1663,25 @@ class _SettingsSidebarItem extends StatelessWidget {
             ),
           ),
         ),
-        child: CardFocusRing(
-          focused: state.focused,
-          radius: ZplayRadius.xsAll,
-          child: Padding(
-            // 20, not 16: `ZplayType.label` is 15.6 dp of line box, so 16 dp of
-            // padding is a 47.6 dp target - a tenth of a dp under the ten-foot
-            // floor, which is exactly the kind of miss a remote exposes.
-            padding: const EdgeInsets.symmetric(
-              horizontal: ZplaySpacing.s16,
-              vertical: ZplaySpacing.s20,
-            ),
-            child: Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: ZplayType.label
-                  .copyWith(
-                    weight: selected ? FontWeight.w700 : FontWeight.w500,
-                  )
-                  .toStyle(
-                    color: selected ? tokens.textPrimary : tokens.textSecondary,
-                  ),
-            ),
+        child: Padding(
+          // 20, not 16: `ZplayType.label` is 15.6 dp of line box, so 16 dp of
+          // padding is a 47.6 dp target - a tenth of a dp under the ten-foot
+          // floor, which is exactly the kind of miss a remote exposes.
+          padding: const EdgeInsets.symmetric(
+            horizontal: ZplaySpacing.s16,
+            vertical: ZplaySpacing.s20,
+          ),
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: ZplayType.label
+                .copyWith(
+                  weight: selected ? FontWeight.w700 : FontWeight.w500,
+                )
+                .toStyle(
+                  color: selected ? tokens.textPrimary : tokens.textSecondary,
+                ),
           ),
         ),
       ),

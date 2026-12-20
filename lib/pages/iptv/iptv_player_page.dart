@@ -1,3 +1,4 @@
+import '../../dpad/focus_navigation_intent.dart';
 import 'dart:async';
 import 'dart:io';
 import 'package:cached_network_image/cached_network_image.dart';
@@ -44,6 +45,9 @@ class IptvPlayerPage extends StatefulWidget {
 
 class _IptvPlayerPageState extends State<IptvPlayerPage>
     with SingleTickerProviderStateMixin {
+  // a resting surface of the root D-pad layer: the arrows and OK stay the player's own
+  final FocusNode _pageFocusNode = DirectionalShortcutFocusNode(consumesDirectionalKeys: (_) => true, debugLabel: 'IptvPlayerPage');
+
   late final Player _player = Player(configuration: PlayerSettings.getMediaKitPlayerConfiguration());
   late final VideoController _videoController = VideoController(
     _player,
@@ -213,6 +217,7 @@ class _IptvPlayerPageState extends State<IptvPlayerPage>
 
   @override
   void dispose() {
+    _pageFocusNode.dispose();
     for (final s in _subscriptions) {
       s.cancel();
     }
@@ -591,6 +596,7 @@ class _IptvPlayerPageState extends State<IptvPlayerPage>
         : ch.name;
 
     return Focus(
+      focusNode: _pageFocusNode,
       autofocus: true,
       onKeyEvent: (node, event) {
         if (event is KeyDownEvent) {
@@ -695,9 +701,8 @@ class _IptvPlayerPageState extends State<IptvPlayerPage>
                     child: Container(
                       padding: const EdgeInsets.symmetric(horizontal: ZplaySpacing.s24, vertical: 14),
                       decoration: BoxDecoration(
-                        color: tokens.bg.withValues(alpha: 0.75),
-                        borderRadius: ZplayRadius.mdAll,
-                        border: Border.all(color: AppThemeService.currentPalette.value.primaryColor.withValues(alpha: 0.5)),
+                        color: tokens.surfaceOverlay.withValues(alpha: 0.92),
+                        borderRadius: BorderRadius.circular(ZplayLookRadius.panel),
                       ),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
@@ -732,7 +737,7 @@ class _IptvPlayerPageState extends State<IptvPlayerPage>
                       padding: const EdgeInsets.symmetric(horizontal: ZplaySpacing.s24, vertical: ZplaySpacing.s20),
                       decoration: BoxDecoration(
                         color: tokens.bg.withValues(alpha: 0.9),
-                        borderRadius: ZplayRadius.mdAll,
+                        borderRadius: BorderRadius.circular(ZplayLookRadius.panel),
                         border: Border.all(color: tokens.danger.withValues(alpha: 0.5)),
                       ),
                       child: Column(
@@ -783,15 +788,7 @@ class _IptvPlayerPageState extends State<IptvPlayerPage>
                         padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 14),
                         decoration: BoxDecoration(
                           color: tokens.surfaceOverlay.withValues(alpha: 0.90),
-                          borderRadius: ZplayRadius.mdAll,
-                          border: Border.all(color: AppThemeService.currentPalette.value.primaryColor.withValues(alpha: 0.6), width: 1.5),
-                          boxShadow: [
-                            BoxShadow(
-                              color: AppThemeService.currentPalette.value.primaryColor.withValues(alpha: 0.3),
-                              blurRadius: 20,
-                              offset: const Offset(0, 4),
-                            ),
-                          ],
+                          borderRadius: BorderRadius.circular(ZplayLookRadius.panel),
                         ),
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
@@ -839,15 +836,7 @@ class _IptvPlayerPageState extends State<IptvPlayerPage>
                         padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 14),
                         decoration: BoxDecoration(
                           color: tokens.surfaceOverlay.withValues(alpha: 0.90),
-                          borderRadius: ZplayRadius.mdAll,
-                          border: Border.all(color: AppThemeService.currentPalette.value.primaryColor.withValues(alpha: 0.6), width: 1.5),
-                          boxShadow: [
-                            BoxShadow(
-                              color: AppThemeService.currentPalette.value.primaryColor.withValues(alpha: 0.3),
-                              blurRadius: 20,
-                              offset: const Offset(0, 4),
-                            ),
-                          ],
+                          borderRadius: BorderRadius.circular(ZplayLookRadius.panel),
                         ),
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
@@ -907,7 +896,7 @@ class _IptvPlayerPageState extends State<IptvPlayerPage>
                                             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: ZplaySpacing.s2),
                                             decoration: BoxDecoration(
                                               color: isLive ? tokens.danger : AppThemeService.currentPalette.value.primaryColor,
-                                              borderRadius: ZplayRadius.xsAll,
+                                              borderRadius: BorderRadius.circular(ZplayLookRadius.tag),
                                             ),
                                             child: Text(
                                               isLive
@@ -1099,20 +1088,20 @@ class _IptvPlayerPageState extends State<IptvPlayerPage>
                                             _startHideControlsTimer();
                                           }
                                         },
-                                        borderRadius: ZplayRadius.smAll,
+                                        borderRadius: BorderRadius.circular(ZplayLookRadius.control),
                                         child: Container(
                                           padding: const EdgeInsets.symmetric(horizontal: ZplaySpacing.s8, vertical: 5),
                                           decoration: BoxDecoration(
                                             color: _showAspectMenu
                                                 ? AppThemeService.currentPalette.value.primaryColor.withValues(alpha: 0.3)
-                                                : tokens.textPrimary.withValues(alpha: ZplayOpacity.borderStrong),
-                                            borderRadius: ZplayRadius.smAll,
-                                            border: Border.all(
-                                              color: _showAspectMenu
-                                                  ? AppThemeService.currentPalette.value.primaryColor.withValues(alpha: 0.6)
-                                                  : tokens.textPrimary.withValues(alpha: ZplayOpacity.overlayHover),
-                                              width: 1,
-                                            ),
+                                                : tokens.fill,
+                                            borderRadius: BorderRadius.circular(ZplayLookRadius.control),
+                                            border: _showAspectMenu
+                                                ? Border.all(
+                                                    color: AppThemeService.currentPalette.value.primaryColor.withValues(alpha: 0.6),
+                                                    width: 1,
+                                                  )
+                                                : null,
                                           ),
                                           child: Row(
                                             mainAxisSize: MainAxisSize.min,
@@ -1188,10 +1177,6 @@ class _IptvPlayerPageState extends State<IptvPlayerPage>
                     child: Container(
                       decoration: BoxDecoration(
                         color: tokens.bg.withValues(alpha: 0.95),
-                        border: Border(left: BorderSide(color: tokens.surfaceOverlay, width: 1.2)),
-                        boxShadow: const [
-                          BoxShadow(color: Colors.black87, blurRadius: 24, offset: Offset(-6, 0)),
-                        ],
                       ),
                       padding: const EdgeInsets.symmetric(horizontal: ZplaySpacing.s16, vertical: 18),
                       child: Column(
@@ -1219,7 +1204,7 @@ class _IptvPlayerPageState extends State<IptvPlayerPage>
                                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: ZplaySpacing.s2),
                                 decoration: BoxDecoration(
                                   color: AppThemeService.currentPalette.value.primaryColor.withValues(alpha: 0.2),
-                                  borderRadius: ZplayRadius.smAll,
+                                  borderRadius: BorderRadius.circular(ZplayLookRadius.tag),
                                 ),
                                 child: Text(
                                   '${_hits.length}',
@@ -1248,122 +1233,117 @@ class _IptvPlayerPageState extends State<IptvPlayerPage>
 
                                 return FocusableCard(
                                   onTap: () => _switchSource(index),
-                                  builder: (context, state) => CardFocusRing(
-                                    focused: state.focused,
-                                    radius: ZplayRadius.smAll,
-                                    child: AnimatedContainer(
-                                      duration: const Duration(milliseconds: 120),
-                                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: ZplaySpacing.s8),
-                                      decoration: BoxDecoration(
-                                        color: isSelected
-                                            ? AppThemeService.currentPalette.value.primaryColor.withValues(alpha: 0.25)
-                                            : tokens.textPrimary.withValues(alpha: ZplayOpacity.borderFaint),
-                                        borderRadius: ZplayRadius.smAll,
-                                        border: Border.all(
-                                          color: isSelected
-                                              ? AppThemeService.currentPalette.value.primaryColor
-                                              : tokens.borderDefault,
-                                          width: isSelected ? 1.4 : 1.0,
+                                  builder: (context, state) => AnimatedContainer(
+                                    duration: const Duration(milliseconds: 120),
+                                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: ZplaySpacing.s8),
+                                    decoration: BoxDecoration(
+                                      color: isSelected
+                                          ? AppThemeService.currentPalette.value.primaryColor.withValues(alpha: 0.25)
+                                          : tokens.fill,
+                                      borderRadius: BorderRadius.circular(ZplayLookRadius.control),
+                                      border: isSelected
+                                          ? Border.all(
+                                              color: AppThemeService.currentPalette.value.primaryColor,
+                                              width: 1.4,
+                                            )
+                                          : null,
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        // Number
+                                        SizedBox(
+                                          width: 28,
+                                          child: Text(
+                                            numFormatted,
+                                            style: ZplayType.caption
+                                                .copyWith(weight: FontWeight.w700)
+                                                .toStyle(
+                                                  color: isSelected ? tokens.info : tokens.textDisabled,
+                                                ),
+                                          ),
                                         ),
-                                      ),
-                                      child: Row(
-                                        children: [
-                                          // Number
-                                          SizedBox(
-                                            width: 28,
-                                            child: Text(
-                                              numFormatted,
-                                              style: ZplayType.caption
-                                                  .copyWith(weight: FontWeight.w700)
-                                                  .toStyle(
-                                                    color: isSelected ? tokens.info : tokens.textDisabled,
-                                                  ),
-                                            ),
-                                          ),
 
+                                        const SizedBox(width: 6),
+
+                                        // Icon / Logo
+                                        Container(
+                                          width: 38,
+                                          height: 28,
+                                          decoration: BoxDecoration(
+                                            color: tokens.fill,
+                                            borderRadius: BorderRadius.circular(ZplayLookRadius.tag),
+                                          ),
+                                          child: hit.stream.icon.isNotEmpty
+                                              ? ClipRRect(
+                                                  borderRadius: BorderRadius.circular(ZplayLookRadius.tag),
+                                                  child: CachedNetworkImage(
+                                                    imageUrl: hit.stream.icon,
+                                                    cacheManager: AppImageCache.manager,
+                                                    fit: BoxFit.contain,
+                                                    memCacheWidth: 64,
+                                                    errorWidget: (_, _, _) => Icon(
+                                                      isLive ? Icons.live_tv_rounded : Icons.movie_rounded,
+                                                      color: tokens.textMuted,
+                                                      size: 16,
+                                                    )),
+                                                )
+                                              : Icon(
+                                                  isLive ? Icons.live_tv_rounded : Icons.movie_rounded,
+                                                  color: tokens.textMuted,
+                                                  size: 16,
+                                                ),
+                                        ),
+
+                                        const SizedBox(width: 10),
+
+                                        // Channel Title
+                                        Expanded(
+                                          child: Column(
+                                            crossAxisAlignment: CrossAxisAlignment.start,
+                                            children: [
+                                              Text(
+                                                hit.stream.name,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: ZplayType.label
+                                                    .copyWith(
+                                                      weight: isSelected ? FontWeight.w700 : FontWeight.w600,
+                                                    )
+                                                    .toStyle(
+                                                      color: isSelected ? tokens.textPrimary : tokens.textEmphasis,
+                                                    ),
+                                              ),
+                                              const SizedBox(height: ZplaySpacing.s2),
+                                              Text(
+                                                hit.portal.portal.username.isNotEmpty
+                                                    ? hit.portal.portal.username
+                                                    : hit.portal.name,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: ZplayType.caption
+                                                    .copyWith(weight: FontWeight.w600)
+                                                    .toStyle(color: tokens.textMuted),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+
+                                        if (isSelected) ...[
                                           const SizedBox(width: 6),
-
-                                          // Icon / Logo
                                           Container(
-                                            width: 38,
-                                            height: 28,
+                                            padding: const EdgeInsets.all(ZplaySpacing.s4),
                                             decoration: BoxDecoration(
-                                              color: tokens.bg,
-                                              borderRadius: ZplayRadius.xsAll,
-                                              border: Border.all(color: tokens.surfaceOverlay),
+                                              color: AppThemeService.currentPalette.value.primaryColor.withValues(alpha: 0.3),
+                                              shape: BoxShape.circle,
                                             ),
-                                            child: hit.stream.icon.isNotEmpty
-                                                ? ClipRRect(
-                                                    borderRadius: ZplayRadius.xsAll,
-                                                    child: CachedNetworkImage(
-                                                      imageUrl: hit.stream.icon,
-                                                      cacheManager: AppImageCache.manager,
-                                                      fit: BoxFit.contain,
-                                                      memCacheWidth: 64,
-                                                      errorWidget: (_, _, _) => Icon(
-                                                        isLive ? Icons.live_tv_rounded : Icons.movie_rounded,
-                                                        color: tokens.textMuted,
-                                                        size: 16,
-                                                      )),
-                                                  )
-                                                : Icon(
-                                                    isLive ? Icons.live_tv_rounded : Icons.movie_rounded,
-                                                    color: tokens.textMuted,
-                                                    size: 16,
-                                                  ),
-                                          ),
-
-                                          const SizedBox(width: 10),
-
-                                          // Channel Title
-                                          Expanded(
-                                            child: Column(
-                                              crossAxisAlignment: CrossAxisAlignment.start,
-                                              children: [
-                                                Text(
-                                                  hit.stream.name,
-                                                  maxLines: 1,
-                                                  overflow: TextOverflow.ellipsis,
-                                                  style: ZplayType.label
-                                                      .copyWith(
-                                                        weight: isSelected ? FontWeight.w700 : FontWeight.w600,
-                                                      )
-                                                      .toStyle(
-                                                        color: isSelected ? tokens.textPrimary : tokens.textEmphasis,
-                                                      ),
-                                                ),
-                                                const SizedBox(height: ZplaySpacing.s2),
-                                                Text(
-                                                  hit.portal.portal.username.isNotEmpty
-                                                      ? hit.portal.portal.username
-                                                      : hit.portal.name,
-                                                  maxLines: 1,
-                                                  overflow: TextOverflow.ellipsis,
-                                                  style: ZplayType.caption
-                                                      .copyWith(weight: FontWeight.w600)
-                                                      .toStyle(color: tokens.textMuted),
-                                                ),
-                                              ],
+                                            child: Icon(
+                                              Icons.play_arrow_rounded,
+                                              color: tokens.info,
+                                              size: 16,
                                             ),
                                           ),
-
-                                          if (isSelected) ...[
-                                            const SizedBox(width: 6),
-                                            Container(
-                                              padding: const EdgeInsets.all(ZplaySpacing.s4),
-                                              decoration: BoxDecoration(
-                                                color: AppThemeService.currentPalette.value.primaryColor.withValues(alpha: 0.3),
-                                                shape: BoxShape.circle,
-                                              ),
-                                              child: Icon(
-                                                Icons.play_arrow_rounded,
-                                                color: tokens.info,
-                                                size: 16,
-                                              ),
-                                            ),
-                                          ],
                                         ],
-                                      ),
+                                      ],
                                     ),
                                   ),
                                 );
@@ -1550,12 +1530,6 @@ class _IptvCustomProgressBarState extends State<_IptvCustomProgressBar> {
                               decoration: BoxDecoration(
                                 color: tokens.textPrimary,
                                 shape: BoxShape.circle,
-                                boxShadow: [
-                                  BoxShadow(
-                                    color: AppThemeService.currentPalette.value.primaryColor.withValues(alpha: 0.5),
-                                    blurRadius: 6,
-                                  ),
-                                ],
                               ),
                             ),
                           ),
@@ -1569,14 +1543,7 @@ class _IptvCustomProgressBarState extends State<_IptvCustomProgressBar> {
                                 padding: const EdgeInsets.symmetric(horizontal: ZplaySpacing.s8, vertical: 3),
                                 decoration: BoxDecoration(
                                   color: tokens.surface,
-                                  borderRadius: ZplayRadius.xsAll,
-                                  border: Border.all(
-                                    color: tokens.textPrimary.withValues(alpha: ZplayOpacity.borderMedium),
-                                    width: 1,
-                                  ),
-                                  boxShadow: const [
-                                    BoxShadow(color: Colors.black54, blurRadius: 4, offset: Offset(0, 2)),
-                                  ],
+                                  borderRadius: BorderRadius.circular(ZplayLookRadius.chip),
                                 ),
                                 child: Text(
                                   _formatDuration(duration * (_hoverX! / width)),

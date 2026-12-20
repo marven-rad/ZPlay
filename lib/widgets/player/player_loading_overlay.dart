@@ -282,19 +282,11 @@ class _PlayerLoadingOverlayState extends State<PlayerLoadingOverlay>
     final Widget panel = Container(
       constraints: const BoxConstraints(maxWidth: 640),
       padding: const EdgeInsets.fromLTRB(28, 24, 28, 24),
-      // The app's surface language: a solid surface, a hairline, the same
-      // modest radius the cards and buttons use - not a glowing slab.
+      // The app's surface language: a solid opaque surface on a big panel
+      // corner, no outline and no shadow.
       decoration: BoxDecoration(
         color: tokens.surface,
-        borderRadius: ZplayRadius.mdAll,
-        border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.4),
-            blurRadius: 24,
-            offset: const Offset(0, 8),
-          ),
-        ],
+        borderRadius: BorderRadius.circular(ZplayLookRadius.panel),
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -464,21 +456,17 @@ class _StallAction extends StatelessWidget {
     return FocusableCard(
       focusNode: focusNode,
       onTap: onPressed,
-      builder: (context, state) => CardFocusRing(
-        focused: state.focused,
-        radius: ZplayRadius.xsAll,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: ZplaySpacing.s12,
-            vertical: ZplaySpacing.s12,
-          ),
-          child: Text(
-            label,
-            style: ZplayType.subtitle.toStyle(
-              color: state.hovered || state.focused
-                  ? tokens.textPrimary
-                  : tokens.textSecondary,
-            ),
+      builder: (context, state) => Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: ZplaySpacing.s12,
+          vertical: ZplaySpacing.s12,
+        ),
+        child: Text(
+          label,
+          style: ZplayType.subtitle.toStyle(
+            color: state.hovered || state.focused
+                ? tokens.textPrimary
+                : tokens.textSecondary,
           ),
         ),
       ),

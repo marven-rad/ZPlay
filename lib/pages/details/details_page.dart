@@ -6,14 +6,21 @@ import '../../models/movie/movie.dart';
 import '../../models/movie/video.dart';
 import '../../models/movie/movie_detail.dart';
 import '../../models/my_list/my_list_item.dart';
+import '../../dpad/dpad_platform.dart';
+import '../../services/layout/device_profile.dart';
 import '../../services/metadata/bestsimilar_scraper.dart';
-import '../../services/layout/form_factor.dart';
 import '../../services/metadata/metadata_service.dart';
 import '../../services/my_list/my_list_service.dart';
+import '../../services/continue_watching/continue_watching_service.dart';
+import '../../services/playback/quick_play_settings.dart';
 import '../../services/cloudstream/cloudstream_manager.dart';
+import '../../services/debrid/debrid_key_health.dart';
+import '../../services/debrid/debrid_service.dart';
 import '../../utils/navigation/route_transitions.dart';
-import '../../widgets/common/baked_gradient.dart';
+import '../../widgets/common/ambient_light.dart';
 import '../../widgets/common/focusable_card.dart';
+import '../../widgets/addon/addon_clip_notice.dart';
+import '../../widgets/debrid/use_free_torrentio_action.dart';
 import '../../widgets/common/horizontal_edge_fade.dart';
 import '../../widgets/common/pill_button.dart';
 import '../../widgets/common/rail_skeleton.dart';
@@ -21,6 +28,7 @@ import '../../widgets/common/section_header.dart';
 import '../../widgets/movie/movie_card.dart';
 import '../discover/discover_page.dart';
 import '../player/watch_screen.dart';
+import '../settings/debrid_settings_page.dart';
 import '../../services/storage/app_image_cache.dart';
 import '../../services/theme/design_tokens.dart';
 
@@ -54,6 +62,77 @@ typedef _ResolvedBestsimilar = ({
   String baseUrl,
 });
 
+// Ported from VyseTV (lib/screens/details/details_page.dart, GPL-3.0, Ayman): the 16:9
+// details art frame, its settle-in scale and the poster fallback.
+/// The title's artwork: a 16:9, undimmed frame that settles into place.
+///
+/// [url] is the backdrop; [fallback] is the poster used when the frame fails
+/// to load. When both are absent the frame is an empty fill-coloured tile.
+class _ArtFrame extends StatelessWidget {
+  const _ArtFrame({required this.url, this.fallback});
+
+  final String? url;
+  final String? fallback;
+
+  @override
+  Widget build(BuildContext context) {
+    final u = url;
+    final lean =
+        DeviceProfile.isTelevision ||
+        MediaQuery.disableAnimationsOf(context) ||
+        DpadPlatform.reducedMotion;
+
+    return AspectRatio(
+      aspectRatio: 16 / 9,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(
+          DeviceProfile.isTelevision ? 22 : ZplayLookRadius.sheet,
+        ),
+        child: ColoredBox(
+          color: context.tokens.fill,
+          child: u == null
+              ? const SizedBox.expand()
+              : TweenAnimationBuilder<double>(
+                  key: ValueKey(u),
+                  tween: Tween(begin: lean ? 1.0 : 1.08, end: 1.0),
+                  duration: lean
+                      ? Duration.zero
+                      : const Duration(milliseconds: 1400),
+                  curve: Curves.easeOutCubic,
+                  builder: (_, s, child) =>
+                      Transform.scale(scale: s, child: child),
+                  child: CachedNetworkImage(
+                    imageUrl: u,
+                    cacheManager: AppImageCache.manager,
+                    fit: BoxFit.cover,
+                    memCacheWidth: 1280,
+                    fadeInDuration: lean
+                        ? Duration.zero
+                        : const Duration(milliseconds: 400),
+                    errorWidget: (_, __, ___) {
+                      final fb = fallback;
+                      if (fb == null || fb == u) {
+                        return const SizedBox.expand();
+                      }
+                      return CachedNetworkImage(
+                        imageUrl: fb,
+                        cacheManager: AppImageCache.manager,
+                        fit: BoxFit.cover,
+                        memCacheWidth: 1280,
+                        fadeInDuration: lean
+                            ? Duration.zero
+                            : const Duration(milliseconds: 400),
+                        errorWidget: (_, __, ___) => const SizedBox.expand(),
+                      );
+                    },
+                  ),
+                ),
+        ),
+      ),
+    );
+  }
+}
+
 class DetailsPage extends StatefulWidget {
   final Movie movie;
 
@@ -72,27 +151,11 @@ class DetailsPage extends StatefulWidget {
 
 class _DetailsPageState extends State<DetailsPage>
     with SingleTickerProviderStateMixin {
+  static const double _kExpiredKeyBannerHeight = 40;
+
   MovieDetail? _detail;
   bool _isLoading = true;
-
-  /// The remote's landing place on this page, and the page's own node for it.
-  ///
-  /// A pushed route opens with focus on its own [FocusScope] when nothing
-  /// inside it asks for focus, and on a television that is a page with nothing
-  /// ringed at all: the sweep found the details page opening at "no focus",
-  /// with the next press either doing nothing visible or - one press later, on
-  /// the unmarked back control - leaving the page. The primary action is the
-  /// honest place to land, because it is what the page exists to offer and the
-  /// viewer can see it, so the page asks for it itself rather than leaving it
-  /// to [FocusableCard.autofocus] to win an arbitration the route's scope is
-  /// already holding.
-  final FocusNode _primaryActionFocus = FocusNode(
-    debugLabel: 'DetailsPrimaryAction',
-  );
-
-  /// Whether the claim above has been made, so a later rebuild cannot steal the
-  /// remote back from wherever the user has moved to.
-  bool _claimedPrimaryActionFocus = false;
+  String? _debridServiceName;
 
   int? _selectedSeason;
   int? _previousSeason;
@@ -195,13 +258,23 @@ class _DetailsPageState extends State<DetailsPage>
     _relatedScrollController.addListener(_updateRelatedScrollButtons);
     _similarScrollController.addListener(_updateSimilarScrollButtons);
 
+    _loadDebridServiceName();
     _fetchDetails();
+  }
+
+  Future<void> _loadDebridServiceName() async {
+    try {
+      final service = await DebridService().getSelectedService();
+      if (!mounted) return;
+      if (service != 'None' && service.isNotEmpty) {
+        setState(() => _debridServiceName = service);
+      }
+    } catch (_) {}
   }
 
   @override
   void dispose() {
     _animController.dispose();
-    _primaryActionFocus.dispose();
     for (final c in _episodeControllers.values) {
       c.dispose();
     }
@@ -210,6 +283,18 @@ class _DetailsPageState extends State<DetailsPage>
     _relatedScrollController.dispose();
     _similarScrollController.dispose();
     super.dispose();
+  }
+
+  /// Whether this title (this episode, for a series) has saved progress, so
+  /// Play is a resume and should reuse the source it was watched on.
+  bool _hasSavedProgress(Video? ep) {
+    final detail = _detail;
+    if (detail == null || _isCollection) return false;
+    return ContinueWatchingService.activeItems.value.any(
+      (i) =>
+          i.id == detail.id &&
+          (ep == null || (i.season == ep.season && i.episode == ep.episode)),
+    );
   }
 
   Future<void> _handlePlayAction(Video? ep) async {
@@ -223,6 +308,8 @@ class _DetailsPageState extends State<DetailsPage>
           type: _resolvedType ?? _detail!.type,
           selectedEpisode: ep,
           isCollection: _isCollection,
+          quickPlay: QuickPlaySettings.enabled.value && !_isCollection,
+          resumeLastSource: _hasSavedProgress(ep),
         ),
       ),
     );
@@ -359,7 +446,6 @@ class _DetailsPageState extends State<DetailsPage>
               }
             });
             _animController.forward();
-            _claimPrimaryActionFocus();
 
             WidgetsBinding.instance.addPostFrameCallback((_) {
               if (mounted) {
@@ -452,7 +538,6 @@ class _DetailsPageState extends State<DetailsPage>
         }
       });
       _animController.forward();
-      _claimPrimaryActionFocus();
 
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
@@ -648,27 +733,6 @@ class _DetailsPageState extends State<DetailsPage>
     });
   }
 
-  /// Hands the remote to the page's primary action, once the page has one.
-  ///
-  /// Called from each path that first resolves a detail, because that is the
-  /// frame the pill is built in and a request posted for a node that is not
-  /// attached yet is dropped. The callback runs at the end of that frame, so
-  /// the pill exists by the time focus is asked for.
-  ///
-  /// A pointer device is left alone. [CardFocusRing] draws nothing until a card
-  /// is focused, so claiming focus here on a phone or a desktop window would
-  /// paint the television's "where am I" ring over a screen the user drives
-  /// with a finger, and there is no remote to lose.
-  void _claimPrimaryActionFocus() {
-    if (_claimedPrimaryActionFocus || !FormFactorService.hasRemoteInput) {
-      return;
-    }
-    _claimedPrimaryActionFocus = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _primaryActionFocus.requestFocus();
-    });
-  }
-
   bool _isDesktop([BuildContext? ctx]) {
     return MediaQuery.sizeOf(ctx ?? context).width >= 800;
   }
@@ -676,14 +740,25 @@ class _DetailsPageState extends State<DetailsPage>
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
+    final backdropUrl =
+        _detail?.background ?? _detail?.poster ?? widget.movie.poster;
 
-    return Scaffold(
-      backgroundColor: tokens.bg,
-      body: _isLoading
-          ? Center(child: CircularProgressIndicator(color: tokens.accent))
-          : _detail == null
-          ? _buildError()
-          : _buildContent(context),
+    return Ambient(
+      child: LitBy(
+        art: backdropUrl,
+        child: Builder(
+          builder: (context) => Scaffold(
+            backgroundColor: Ambient.base(context),
+            body: _isLoading
+                ? Center(
+                    child: CircularProgressIndicator(color: tokens.accent),
+                  )
+                : _detail == null
+                ? _buildError()
+                : _buildContent(context),
+          ),
+        ),
+      ),
     );
   }
 
@@ -728,36 +803,20 @@ class _DetailsPageState extends State<DetailsPage>
     final topInset = MediaQuery.paddingOf(context).top;
     final bottomInset = MediaQuery.paddingOf(context).bottom;
 
-    // Sized from the viewport that is actually left, not from a fraction of a
-    // monitor's height.
-    //
-    // A television is 960x540 dp - 960 wide, which clears the desktop
-    // breakpoint, but only 540 tall. Laying it out like a desktop meant a
-    // 280dp-wide 2:3 poster was 420dp tall on its own, so the poster ran off
-    // the bottom and pushed Play Movie and the rest of the buttons out of the
-    // viewport entirely. The hero is a backdrop offset rather than a real
-    // content height, so it gives way first; the poster is then bounded by
-    // whatever is left, minus the two buttons that must remain visible.
-    final isShortViewport = screenSize.height < 700;
-    final heroFraction = isDesktop ? (isShortViewport ? 0.30 : 0.46) : 0.4;
-    final heroHeight = (screenSize.height * heroFraction).clamp(
-      isShortViewport ? 150.0 : 320.0,
-      520.0,
-    );
+    final double backTop = isDesktop ? ZplaySpacing.s24 : (topInset + 10);
+    // The Back control is 44dp tall (12 + 20 + 12 padding/icon); the content
+    // starts below it instead of hiding under a full-viewport hero.
+    final double topSpace =
+        backTop + 44 + (isDesktop ? ZplaySpacing.s24 : ZplaySpacing.s16);
     final contentMaxWidth = isDesktop ? 1440.0 : double.infinity;
-    final overlap = isDesktop ? (isShortViewport ? 60.0 : 120.0) : 70.0;
-    // What the content column has left to work with, once the backdrop offset,
-    // the horizontal padding and the bottom inset are gone. The poster is
-    // bounded by this so it can never be what pushes the buttons off-screen.
+    // What the content column has left to work with, once the top space, the
+    // horizontal padding and the bottom inset are gone. The art is bounded by
+    // this so it can never be what pushes the buttons off-screen.
     final availableHeight =
-        screenSize.height -
-        (heroHeight - overlap) -
-        ZplaySpacing.s48 -
-        bottomInset;
+        screenSize.height - topSpace - ZplaySpacing.s48 - bottomInset;
 
     return Stack(
       children: [
-        if (bgUrl != null) _buildBackdrop(bgUrl, screenSize),
         Positioned.fill(
           child: SingleChildScrollView(
             physics: const BouncingScrollPhysics(),
@@ -778,14 +837,20 @@ class _DetailsPageState extends State<DetailsPage>
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          SizedBox(height: heroHeight - overlap),
+                          SizedBox(height: topSpace),
                           isDesktop
-                              ? _buildDesktopLayout(
-                                  meta,
-                                  posterUrl,
-                                  availableHeight: availableHeight,
+                              ? ValueListenableBuilder<DebridKeyState>(
+                                  valueListenable: DebridKeyHealth.appKey,
+                                  builder: (context, keyState, _) =>
+                                      _buildDesktopLayout(
+                                        meta,
+                                        bgUrl,
+                                        posterUrl,
+                                        availableHeight: availableHeight,
+                                        keyState: keyState,
+                                      ),
                                 )
-                              : _buildMobileLayout(meta, posterUrl),
+                              : _buildMobileLayout(meta, bgUrl, posterUrl),
                           const SizedBox(height: ZplaySpacing.s32),
                           if (meta.cast.isNotEmpty) ...[
                             _buildCastRow(meta.cast),
@@ -916,7 +981,7 @@ class _DetailsPageState extends State<DetailsPage>
           ),
         ),
         Positioned(
-          top: isDesktop ? ZplaySpacing.s24 : (topInset + 10),
+          top: backTop,
           left: isDesktop ? ZplaySpacing.s48 : ZplaySpacing.s16,
           child: ClipOval(
             child: BackdropFilter(
@@ -934,23 +999,19 @@ class _DetailsPageState extends State<DetailsPage>
               // end of the page.
               child: FocusableCard(
                 onTap: () => Navigator.pop(context),
-                builder: (context, state) => CardFocusRing(
-                  focused: state.focused,
-                  radius: ZplayRadius.fullAll,
-                  child: Container(
-                    padding: const EdgeInsets.all(ZplaySpacing.s12),
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: tokens.textPrimary.withValues(
-                        alpha: ZplayOpacity.borderMedium,
-                      ),
-                      border: Border.all(color: tokens.borderStrong),
+                builder: (context, state) => Container(
+                  padding: const EdgeInsets.all(ZplaySpacing.s12),
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: tokens.textPrimary.withValues(
+                      alpha: ZplayOpacity.borderMedium,
                     ),
-                    child: Icon(
-                      Icons.arrow_back_ios_new_rounded,
-                      color: tokens.textPrimary,
-                      size: 20,
-                    ),
+                    border: Border.all(color: tokens.borderStrong),
+                  ),
+                  child: Icon(
+                    Icons.arrow_back_ios_new_rounded,
+                    color: tokens.textPrimary,
+                    size: 20,
                   ),
                 ),
               ),
@@ -962,264 +1023,125 @@ class _DetailsPageState extends State<DetailsPage>
   }
 
   // -------------------------------------------------------------------------
-  // Persistent, full-viewport cinematic backdrop.
-  //
-  // Unlike a hero strip that gets cropped to a fixed height and then hands
-  // off to flat background color, this sits behind the *entire* screen and
-  // stays there while the foreground scrolls over it — so the image never
-  // abruptly disappears, it just gradually recedes under layered scrims.
-  // Three separate gradients do different jobs so no single one has to be
-  // aggressive enough to look like a hard cutoff:
-  //   1. a soft cap at the very top (keeps the back button legible)
-  //   2. a slow bottom fade that only reaches solid bg near ~90% down
-  //   3. a gentle horizontal wash so text on the left never fights the image
-  // -------------------------------------------------------------------------
-  Widget _buildBackdrop(String bgUrl, Size screenSize) {
-    final tokens = context.tokens;
-
-    return Positioned(
-      top: 0,
-      left: 0,
-      right: 0,
-      height: screenSize.height,
-      child: FadeTransition(
-        opacity: _fadeAnimation,
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            CachedNetworkImage(
-              imageUrl: bgUrl,
-              cacheManager: AppImageCache.manager,
-              memCacheWidth: 1280,
-              fit: BoxFit.cover,
-              alignment: Alignment.topCenter,
-              errorWidget: (_, __, ___) => const SizedBox.shrink(),
-            ),
-            // horizontal wash — darkens where the title/synopsis sit, leaves
-            // the rest of the image breathing room instead of blacking it all out
-            BakedGradient(
-              axis: Axis.horizontal,
-              gradient: LinearGradient(
-                colors: [
-                  tokens.bg,
-                  tokens.surfaceRaised.withValues(alpha: 0.60),
-                  Colors.transparent,
-                ],
-                stops: const [0.0, 0.42, 0.82],
-              ),
-            ),
-            // slow bottom fade — the whole point of the fix: this used to
-            // resolve to solid bg by ~70% of a 300-460px strip, now it takes
-            // nearly the full viewport height to settle
-            BakedGradient(
-              axis: Axis.vertical,
-              gradient: LinearGradient(
-                colors: [
-                  Colors.transparent,
-                  tokens.surfaceRaised.withValues(alpha: 0.40),
-                  tokens.bg,
-                ],
-                stops: const [0.0, 0.62, 0.94],
-              ),
-            ),
-            // top cap so the back button always has contrast
-            BakedGradient(
-              axis: Axis.vertical,
-              gradient: LinearGradient(
-                colors: [tokens.bg.withValues(alpha: 0.45), Colors.transparent],
-                stops: const [0.0, 0.22],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  // -------------------------------------------------------------------------
-  // Desktop: real two-column layout. Poster + actions pinned left;
-  // logo/title, metadata, synopsis fill the right. With the backdrop now
-  // persistent behind everything, this row no longer needs a "quick facts"
-  // filler box just to feel less empty underneath the poster — genres are
-  // already in the metadata line, so it's dropped to avoid repeating itself.
+  // Desktop: real two-column layout. Art + actions pinned left; logo/title,
+  // metadata, synopsis fill the right.
   // -------------------------------------------------------------------------
   Widget _buildDesktopLayout(
     MovieDetail meta,
+    String? bgUrl,
     String? posterUrl, {
     required double availableHeight,
+    required DebridKeyState keyState,
   }) {
-    final tokens = context.tokens;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        // The column is art + gap + Play + gap + Library, and the two buttons
+        // are the part that must never fall below the fold: on a television
+        // "Play Movie" is the only way into the app's main function. So the
+        // 16:9 art frame takes whatever height is left over.
+        final double buttonHeight = PillButton.heightFor(context);
+        const double columnGap = ZplaySpacing.s12;
+        const double artGap = ZplaySpacing.s16;
+        final bool expired = keyState == DebridKeyState.expired;
+        final double bannerReserve = expired
+            ? _kExpiredKeyBannerHeight + columnGap
+            : 0.0;
+        final double maxArtHeight =
+            (availableHeight -
+                    buttonHeight * 2 -
+                    columnGap -
+                    artGap -
+                    bannerReserve)
+                .clamp(0.0, double.infinity);
+        final double heightCappedWidth = maxArtHeight * 16 / 9;
+        final double artWidth = (constraints.maxWidth * 0.54).clamp(
+          200.0,
+          heightCappedWidth < 200.0 ? 200.0 : heightCappedWidth,
+        );
+        final double artHeight = artWidth * 9 / 16;
 
-    // The column is poster + gap + Play + gap + Library, and the two buttons
-    // are the part that must never fall below the fold: on a television
-    // "Play Movie" is the only way into the app's main function. So the poster
-    // takes whatever height is left over rather than a fixed width that
-    // decides its own height from a 2:3 ratio.
-    //
-    // Both buttons are [PillButton.heightFor] tall and this is that number. 56
-    // was the old private button's height, which is 8 dp more than the pill ever
-    // draws, so the reserve was over-paying by 16 dp of the column and the
-    // poster was coming out short by that much. Read from the shared control's
-    // own height rather than a literal, so the two cannot drift apart again.
-    final double buttonHeight = PillButton.heightFor(context);
-    const double columnGap = ZplaySpacing.s12;
-    const double posterGap = ZplaySpacing.s16;
-    final double maxPosterHeight =
-        availableHeight - buttonHeight * 2 - columnGap - posterGap;
+        // The column is as wide as its widest child needs to be, and the
+        // primary action is one of those children. The art is bounded by the
+        // viewport's height budget, but the CTA's label is bounded by nothing
+        // except the words in it. Take the larger of the two for the column;
+        // the art keeps its own 16:9 box inside it.
+        final double ctaWidth = PillButton.minWidthFor(
+          context,
+          _playLabel,
+          icon: Icons.play_arrow_rounded,
+        );
+        final double columnWidth = ctaWidth > artWidth ? ctaWidth : artWidth;
 
-    // Width is whatever a 2:3 poster of that height needs, capped at the
-    // desktop size so a tall monitor still gets the 280dp column it had.
-    final double posterWidth = (maxPosterHeight * 2 / 3).clamp(120.0, 280.0);
-
-    // The column is as wide as its widest child needs to be, and the primary
-    // action is one of those children. The poster is bounded by the viewport's
-    // height budget - that is deliberate, it is what stopped the poster from
-    // pushing the buttons off a 540 dp screen - but the CTA's label is bounded
-    // by nothing except the words in it. On a television the poster's budget
-    // yields a 177 dp column and "Play Episodes" does not fit it, so the page's
-    // main action read "Play Episod…" at ten feet while hundreds of dp sat
-    // empty beside it. Widening the column for the label costs the poster
-    // nothing: the poster keeps the 2:3 box its own budget allows.
-    // The label's own budget, next to the poster's, with the larger of the two
-    // taken for the column.
-    final double ctaWidth = PillButton.minWidthFor(
-      context,
-      _playLabel,
-      icon: Icons.play_arrow_rounded,
-    );
-    final double columnWidth = ctaWidth > posterWidth ? ctaWidth : posterWidth;
-
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        SizedBox(
-          width: columnWidth,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (posterUrl != null)
-                // The poster keeps its own width inside a column that can now
-                // be wider than it. Stretched to the column, the 2:3
-                // `AspectRatio` would derive its height from the wider box and
-                // grow the poster taller by exactly the width the label bought
-                // - which is what would push both buttons back down the page
-                // and out of the viewport again.
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: SizedBox(
-                    width: posterWidth,
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        borderRadius: ZplayRadius.mdAll,
-                        boxShadow: [
-                          // subtle accent-tinted glow behind the poster, on
-                          // top of the usual drop shadow, so it reads as "lit"
-                          // rather than just floating on black
-                          BoxShadow(
-                            color: tokens.accent.withValues(alpha: 0.18),
-                            blurRadius: 46,
-                            spreadRadius: -6,
-                          ),
-                          BoxShadow(
-                            color: Colors.black.withValues(alpha: 0.55),
-                            blurRadius: 30,
-                            offset: const Offset(0, 14),
-                          ),
-                        ],
-                      ),
-                      child: ClipRRect(
-                        borderRadius: ZplayRadius.mdAll,
-                        child: AspectRatio(
-                          aspectRatio: 2 / 3,
-                          child: CachedNetworkImage(
-                            imageUrl: posterUrl,
-                            cacheManager: AppImageCache.manager,
-                            memCacheWidth: 512,
-                            fit: BoxFit.cover,
-                            errorWidget: (_, __, ___) =>
-                                ColoredBox(color: tokens.surface),
-                          ),
-                        ),
-                      ),
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SizedBox(
+              width: columnWidth,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  // The art keeps its own width inside a column that can now
+                  // be wider than it.
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: SizedBox(
+                      width: artWidth,
+                      height: artHeight,
+                      child: _ArtFrame(url: bgUrl, fallback: posterUrl),
                     ),
                   ),
-                ),
-              const SizedBox(height: posterGap),
-              _buildPlayButton(fullWidth: true),
-              const SizedBox(height: columnGap),
-              _buildLibraryButton(fullWidth: true),
-            ],
-          ),
-        ),
-        const SizedBox(width: ZplaySpacing.s32),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              _buildLogoOrTitle(meta, isDesktop: true),
-              const SizedBox(height: ZplaySpacing.s16),
-              _buildMetadataRow(meta),
-              if (meta.description != null && meta.description!.isNotEmpty) ...[
-                const SizedBox(height: ZplaySpacing.s24),
-                _buildSynopsis(meta.description!),
-              ],
-              if (meta.genres.isNotEmpty) ...[
-                const SizedBox(height: ZplaySpacing.s24),
-                _buildGenreChips(meta.genres),
-              ],
-            ],
-          ),
-        ),
-      ],
+                  const SizedBox(height: artGap),
+                  if (expired) ...[
+                    _buildExpiredKeyBanner(),
+                    const SizedBox(height: columnGap),
+                  ],
+                  const AddonClipNotice(),
+                  _buildPlayButton(fullWidth: true),
+                  const SizedBox(height: columnGap),
+                  _buildLibraryButton(fullWidth: true),
+                ],
+              ),
+            ),
+            const SizedBox(width: ZplaySpacing.s32),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _buildLogoOrTitle(meta, isDesktop: true),
+                  const SizedBox(height: ZplaySpacing.s16),
+                  _buildMetadataRow(meta),
+                  if (meta.description != null &&
+                      meta.description!.isNotEmpty) ...[
+                    const SizedBox(height: ZplaySpacing.s24),
+                    _buildSynopsis(meta.description!),
+                  ],
+                  if (meta.genres.isNotEmpty) ...[
+                    const SizedBox(height: ZplaySpacing.s24),
+                    _buildGenreChips(meta.genres),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 
-  Widget _buildMobileLayout(MovieDetail meta, String? posterUrl) {
-    final tokens = context.tokens;
-
+  Widget _buildMobileLayout(
+    MovieDetail meta,
+    String? bgUrl,
+    String? posterUrl,
+  ) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: [
-            if (posterUrl != null)
-              DecoratedBox(
-                decoration: BoxDecoration(
-                  borderRadius: ZplayRadius.smAll,
-                  boxShadow: [
-                    BoxShadow(
-                      color: tokens.accent.withValues(alpha: 0.16),
-                      blurRadius: 28,
-                      spreadRadius: -4,
-                    ),
-                    BoxShadow(
-                      color: Colors.black.withValues(alpha: 0.5),
-                      blurRadius: 16,
-                      offset: const Offset(0, 8),
-                    ),
-                  ],
-                ),
-                child: ClipRRect(
-                  borderRadius: ZplayRadius.smAll,
-                  child: CachedNetworkImage(
-                    imageUrl: posterUrl,
-                    cacheManager: AppImageCache.manager,
-                    memCacheWidth: 330,
-                    width: 110,
-                    fit: BoxFit.cover,
-                    errorWidget: (_, __, ___) => Container(
-                      width: 110,
-                      height: 165,
-                      color: tokens.surface,
-                    ),
-                  ),
-                ),
-              ),
-            const SizedBox(width: ZplaySpacing.s16),
-            Expanded(child: _buildLogoOrTitle(meta, isDesktop: false)),
-          ],
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 560),
+          child: _ArtFrame(url: bgUrl, fallback: posterUrl),
         ),
+        const SizedBox(height: ZplaySpacing.s24),
+        _buildLogoOrTitle(meta, isDesktop: false),
         const SizedBox(height: ZplaySpacing.s24),
         _buildMetadataRow(meta),
         const SizedBox(height: ZplaySpacing.s24),
@@ -1230,6 +1152,8 @@ class _DetailsPageState extends State<DetailsPage>
             _buildLibraryButton(fullWidth: false),
           ],
         ),
+        _buildExpiredKeyBanner(topMargin: ZplaySpacing.s16),
+        const AddonClipNotice(topMargin: ZplaySpacing.s16),
         if (meta.description != null && meta.description!.isNotEmpty) ...[
           const SizedBox(height: ZplaySpacing.s24),
           _buildSynopsis(meta.description!),
@@ -1242,9 +1166,87 @@ class _DetailsPageState extends State<DetailsPage>
     );
   }
 
-  // Logo is now capped in both width AND height, so it can never dwarf the
-  // poster next to it the way it did before (that's what made the poster
-  // look like an afterthought in the screenshot).
+  /// One-line notice shown beside the Play area when the app's debrid key has
+  /// expired. Collapses to nothing for every other state so the Play area and
+  /// the remote's focus order are untouched when there is nothing to report.
+  Widget _buildExpiredKeyBanner({double topMargin = 0}) {
+    return ValueListenableBuilder<DebridKeyState>(
+      valueListenable: DebridKeyHealth.appKey,
+      builder: (context, state, _) {
+        if (state != DebridKeyState.expired) return const SizedBox.shrink();
+        final tokens = context.tokens;
+        final service = _debridServiceName;
+        final who = (service == null || service.isEmpty)
+            ? 'debrid'
+            : service;
+        return Padding(
+          padding: EdgeInsets.only(top: topMargin),
+          child: Container(
+            height: _kExpiredKeyBannerHeight,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            decoration: BoxDecoration(
+              color: tokens.danger.withValues(alpha: ZplayOpacity.borderStrong),
+              borderRadius: BorderRadius.circular(ZplayLookRadius.control),
+              border: Border.all(
+                color: tokens.danger.withValues(
+                  alpha: ZplayOpacity.borderStrong,
+                ),
+              ),
+            ),
+            child: Row(
+              children: [
+                Icon(
+                  Icons.error_outline_rounded,
+                  color: tokens.danger,
+                  size: 18,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Your $who key has expired - debrid sources are hidden. Renew it in Settings.',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: ZplayType.bodySmall.toStyle(
+                      color: tokens.textPrimary,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                const UseFreeTorrentioAction(),
+                const SizedBox(width: 8),
+                FocusableCard(
+                  onTap: () {
+                    Navigator.push(
+                      context,
+                      CinematicSlideRoute(page: const DebridSettingsPage()),
+                    );
+                  },
+                  focusRadius: ZplayLookRadius.control,
+                  builder: (context, state) => Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: tokens.danger,
+                      borderRadius: BorderRadius.circular(
+                        ZplayLookRadius.control,
+                      ),
+                    ),
+                    child: Text(
+                      'Settings',
+                      style: ZplayType.caption.toStyle(color: tokens.onAccent),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   Widget _buildLogoOrTitle(MovieDetail meta, {required bool isDesktop}) {
     if (meta.logo != null && meta.logo!.isNotEmpty) {
       return ConstrainedBox(
@@ -1302,30 +1304,23 @@ class _DetailsPageState extends State<DetailsPage>
               FadeThroughRoute(page: DiscoverPage(query: g, isGenre: true)),
             );
           },
-          builder: (_, state) => CardFocusRing(
-            // The pills had no focus mark at all, so a remote that walked
-            // into this row walked into nothing: the ring is the whole of
-            // what tells a D-pad user which genre they are on.
-            focused: state.focused,
-            radius: ZplayRadius.lgAll,
-            child: Container(
-              padding: const EdgeInsets.symmetric(
-                horizontal: ZplaySpacing.s12,
-                vertical: 6,
+          builder: (_, state) => Container(
+            padding: const EdgeInsets.symmetric(
+              horizontal: ZplaySpacing.s12,
+              vertical: 6,
+            ),
+            decoration: BoxDecoration(
+              color: tokens.textPrimary.withValues(
+                alpha: ZplayOpacity.borderSubtle,
               ),
-              decoration: BoxDecoration(
-                color: tokens.textPrimary.withValues(
-                  alpha: ZplayOpacity.borderSubtle,
-                ),
-                borderRadius: ZplayRadius.lgAll,
-                border: Border.all(color: tokens.borderStrong),
-              ),
-              child: Text(
-                g,
-                style: ZplayType.label
-                    .copyWith(weight: FontWeight.w600)
-                    .toStyle(color: tokens.textEmphasis),
-              ),
+              borderRadius: ZplayRadius.lgAll,
+              border: Border.all(color: tokens.borderStrong),
+            ),
+            child: Text(
+              g,
+              style: ZplayType.label
+                  .copyWith(weight: FontWeight.w600)
+                  .toStyle(color: tokens.textEmphasis),
             ),
           ),
         );
@@ -1449,7 +1444,8 @@ class _DetailsPageState extends State<DetailsPage>
       label: _playLabel,
       icon: Icons.play_arrow_rounded,
       expand: fullWidth,
-      focusNode: _primaryActionFocus,
+      // the remote's landing place: the root layer starts the page here
+      autofocus: true,
       onPressed: () => _handlePlayAction(
         _currentSeasonEpisodes.isNotEmpty
             ? _currentSeasonEpisodes.first
@@ -1567,15 +1563,11 @@ class _DetailsPageState extends State<DetailsPage>
                 // A bare label is still a focus stop, and a stop a remote
                 // cannot see is how this page ended up opening with nothing
                 // ringed. The ring hugs the words.
-                builder: (_, state) => CardFocusRing(
-                  focused: state.focused,
-                  radius: ZplayRadius.xsAll,
-                  child: Text(
-                    _isSynopsisExpanded ? 'Show less' : 'Read more',
-                    style: ZplayType.body
-                        .copyWith(weight: FontWeight.w700)
-                        .toStyle(color: tokens.textPrimary),
-                  ),
+                builder: (_, state) => Text(
+                  _isSynopsisExpanded ? 'Show less' : 'Read more',
+                  style: ZplayType.body
+                      .copyWith(weight: FontWeight.w700)
+                      .toStyle(color: tokens.textPrimary),
                 ),
               ),
             ],
@@ -1666,33 +1658,29 @@ class _DetailsPageState extends State<DetailsPage>
                                   : (state.highlighted ? 1.05 : 1.0),
                               duration: ZplayMotion.fast,
                               curve: ZplayMotion.standard,
-                              child: CardFocusRing(
-                                focused: state.focused,
-                                radius: ZplayRadius.fullAll,
-                                child: Container(
-                                  width: 48,
-                                  height: 48,
-                                  decoration: BoxDecoration(
-                                    shape: BoxShape.circle,
-                                    gradient: LinearGradient(
-                                      begin: Alignment.topLeft,
-                                      end: Alignment.bottomRight,
-                                      colors: pair,
-                                    ),
-                                    border: Border.all(
-                                      color: tokens.textPrimary.withValues(
-                                        alpha: ZplayOpacity.borderMedium,
-                                      ),
-                                      width: 1.5,
-                                    ),
+                              child: Container(
+                                width: 48,
+                                height: 48,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  gradient: LinearGradient(
+                                    begin: Alignment.topLeft,
+                                    end: Alignment.bottomRight,
+                                    colors: pair,
                                   ),
-                                  alignment: Alignment.center,
-                                  child: Text(
-                                    initials,
-                                    style: ZplayType.label
-                                        .copyWith(weight: FontWeight.w700)
-                                        .toStyle(color: tokens.textPrimary),
+                                  border: Border.all(
+                                    color: tokens.textPrimary.withValues(
+                                      alpha: ZplayOpacity.borderMedium,
+                                    ),
+                                    width: 1.5,
                                   ),
+                                ),
+                                alignment: Alignment.center,
+                                child: Text(
+                                  initials,
+                                  style: ZplayType.label
+                                      .copyWith(weight: FontWeight.w700)
+                                      .toStyle(color: tokens.textPrimary),
                                 ),
                               ),
                             ),
@@ -1799,42 +1787,38 @@ class _DetailsPageState extends State<DetailsPage>
                         : (state.highlighted ? 1.02 : 1.0),
                     duration: ZplayMotion.fast,
                     curve: ZplayMotion.standard,
-                    child: CardFocusRing(
-                      focused: state.focused,
-                      radius: ZplayRadius.lgAll,
-                      child: AnimatedContainer(
-                        duration: ZplayMotion.base,
-                        padding: const EdgeInsets.symmetric(horizontal: 22),
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
+                    child: AnimatedContainer(
+                      duration: ZplayMotion.base,
+                      padding: const EdgeInsets.symmetric(horizontal: 22),
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: isSelected
+                            ? tokens.textPrimary
+                            : tokens.textPrimary.withValues(
+                                alpha: ZplayOpacity.borderSubtle,
+                              ),
+                        borderRadius: ZplayRadius.lgAll,
+                        border: Border.all(
                           color: isSelected
                               ? tokens.textPrimary
                               : tokens.textPrimary.withValues(
-                                  alpha: ZplayOpacity.borderSubtle,
+                                  alpha: ZplayOpacity.borderMedium,
                                 ),
-                          borderRadius: ZplayRadius.lgAll,
-                          border: Border.all(
-                            color: isSelected
-                                ? tokens.textPrimary
-                                : tokens.textPrimary.withValues(
-                                    alpha: ZplayOpacity.borderMedium,
-                                  ),
-                          ),
                         ),
-                        child: Text(
-                          'Season $season',
-                          style: ZplayType.subtitle
-                              .copyWith(
-                                weight: isSelected
-                                    ? FontWeight.w700
-                                    : FontWeight.w600,
-                              )
-                              .toStyle(
-                                color: isSelected
-                                    ? tokens.bg
-                                    : tokens.textPrimary,
-                              ),
-                        ),
+                      ),
+                      child: Text(
+                        'Season $season',
+                        style: ZplayType.subtitle
+                            .copyWith(
+                              weight: isSelected
+                                  ? FontWeight.w700
+                                  : FontWeight.w600,
+                            )
+                            .toStyle(
+                              color: isSelected
+                                  ? tokens.bg
+                                  : tokens.textPrimary,
+                            ),
                       ),
                     ),
                   ),
@@ -2133,24 +2117,20 @@ class _DetailsPageState extends State<DetailsPage>
                 scale: state.pressed ? 0.96 : (state.highlighted ? 1.1 : 1.0),
                 duration: ZplayMotion.fast,
                 curve: ZplayMotion.standard,
-                child: CardFocusRing(
-                  focused: state.focused,
-                  radius: ZplayRadius.fullAll,
-                  child: ClipOval(
-                    child: BackdropFilter(
-                      filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-                      child: Container(
-                        width: 42,
-                        height: 42,
-                        decoration: BoxDecoration(
-                          color: tokens.bg.withValues(alpha: 0.6),
-                          shape: BoxShape.circle,
-                          border: Border.all(
-                            color: tokens.textPrimary.withValues(alpha: 0.2),
-                          ),
+                child: ClipOval(
+                  child: BackdropFilter(
+                    filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+                    child: Container(
+                      width: 42,
+                      height: 42,
+                      decoration: BoxDecoration(
+                        color: tokens.bg.withValues(alpha: 0.6),
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: tokens.textPrimary.withValues(alpha: 0.2),
                         ),
-                        child: Icon(icon, color: tokens.textPrimary, size: 18),
                       ),
+                      child: Icon(icon, color: tokens.textPrimary, size: 18),
                     ),
                   ),
                 ),
@@ -2204,163 +2184,159 @@ class _EpisodeCard extends StatelessWidget {
           // frame's own hairline on hover as well, which is a second indicator
           // for the same state; the lift and the play glyph are pointer
           // feedback and stay.
-          child: CardFocusRing(
-            focused: state.focused,
-            radius: ZplayRadius.smAll,
-            child: Container(
-              decoration: BoxDecoration(
-                color: tokens.surface,
-                borderRadius: ZplayRadius.smAll,
-                border: Border.all(color: tokens.borderSubtle),
-                boxShadow: state.highlighted
-                    ? [
-                        BoxShadow(
-                          color: Colors.black.withValues(alpha: 0.4),
-                          blurRadius: 18,
-                          offset: const Offset(0, 8),
-                        ),
-                      ]
-                    : [],
-              ),
-              child: ClipRRect(
-                borderRadius: ZplayRadius.smAll,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    AspectRatio(
-                      aspectRatio: 16 / 9,
-                      child: Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          if (imgUrl != null)
-                            CachedNetworkImage(
-                              imageUrl: imgUrl,
-                              cacheManager: AppImageCache.manager,
-                              memCacheWidth: 330,
-                              fit: BoxFit.cover,
-                              errorWidget: (context, url, error) =>
-                                  ColoredBox(color: tokens.surfaceRaised),
-                            )
-                          else
-                            ColoredBox(color: tokens.surfaceRaised),
-                          DecoratedBox(
-                            decoration: BoxDecoration(
-                              gradient: LinearGradient(
-                                begin: Alignment.topCenter,
-                                end: Alignment.bottomCenter,
-                                colors: [
-                                  Colors.transparent,
-                                  tokens.bg.withValues(alpha: 0.75),
-                                ],
-                                stops: const [0.5, 1.0],
-                              ),
-                            ),
-                          ),
-                          // The prototype puts the episode number on the art
-                          // rather than in the text block, so a row of episodes
-                          // can be told apart at a glance while scanning.
-                          Positioned(
-                            left: ZplaySpacing.s8,
-                            bottom: ZplaySpacing.s8,
-                            child: DecoratedBox(
-                              decoration: BoxDecoration(
-                                color: tokens.bg.withValues(alpha: 0.8),
-                                borderRadius: ZplayRadius.xsAll,
-                              ),
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: ZplaySpacing.s4,
-                                  vertical: ZplaySpacing.s2,
-                                ),
-                                child: Text(
-                                  isCollection
-                                      ? 'PART ${ep.episode ?? "?"}'
-                                      : 'E${ep.episode ?? "?"}',
-                                  style: ZplayType.caption
-                                      .copyWith(weight: FontWeight.w700)
-                                      .toStyle(color: tokens.textPrimary),
-                                ),
-                              ),
-                            ),
-                          ),
-                          Center(
-                            child: AnimatedOpacity(
-                              opacity: state.highlighted ? 1.0 : 0.0,
-                              duration: const Duration(milliseconds: 150),
-                              child: Container(
-                                padding: const EdgeInsets.all(10),
-                                decoration: BoxDecoration(
-                                  color: tokens.textPrimary.withValues(
-                                    alpha: 0.95,
-                                  ),
-                                  shape: BoxShape.circle,
-                                  boxShadow: [
-                                    BoxShadow(
-                                      color: Colors.black.withValues(
-                                        alpha: 0.5,
-                                      ),
-                                      blurRadius: 10,
-                                    ),
-                                  ],
-                                ),
-                                child: Icon(
-                                  Icons.play_arrow_rounded,
-                                  color: tokens.bg,
-                                  size: 24,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
+          child: Container(
+            decoration: BoxDecoration(
+              color: tokens.surface,
+              borderRadius: ZplayRadius.smAll,
+              border: Border.all(color: tokens.borderSubtle),
+              boxShadow: state.highlighted
+                  ? [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.4),
+                        blurRadius: 18,
+                        offset: const Offset(0, 8),
                       ),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.all(ZplaySpacing.s12),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Row(
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  ep.title,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: ZplayType.label
-                                      .copyWith(weight: FontWeight.w600)
-                                      .toStyle(color: tokens.textPrimary),
-                                ),
-                              ),
-                              // The number moved onto the thumbnail, so it is not
-                              // repeated here; the row carries the release date.
-                              if (_releaseLabel != null) ...[
-                                const SizedBox(width: ZplaySpacing.s8),
-                                Text(
-                                  _releaseLabel!,
-                                  style: ZplayType.caption.toStyle(
-                                    color: tokens.textMuted,
-                                  ),
-                                ),
+                    ]
+                  : [],
+            ),
+            child: ClipRRect(
+              borderRadius: ZplayRadius.smAll,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  AspectRatio(
+                    aspectRatio: 16 / 9,
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        if (imgUrl != null)
+                          CachedNetworkImage(
+                            imageUrl: imgUrl,
+                            cacheManager: AppImageCache.manager,
+                            memCacheWidth: 330,
+                            fit: BoxFit.cover,
+                            errorWidget: (context, url, error) =>
+                                ColoredBox(color: tokens.surfaceRaised),
+                          )
+                        else
+                          ColoredBox(color: tokens.surfaceRaised),
+                        DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              colors: [
+                                Colors.transparent,
+                                tokens.bg.withValues(alpha: 0.75),
                               ],
-                            ],
-                          ),
-                          if (ep.overview != null) ...[
-                            const SizedBox(height: ZplaySpacing.s4),
-                            Text(
-                              ep.overview!,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: ZplayType.bodySmall
-                                  .copyWith(height: 1.3)
-                                  .toStyle(color: tokens.textSecondary),
+                              stops: const [0.5, 1.0],
                             ),
-                          ],
-                        ],
-                      ),
+                          ),
+                        ),
+                        // The prototype puts the episode number on the art
+                        // rather than in the text block, so a row of episodes
+                        // can be told apart at a glance while scanning.
+                        Positioned(
+                          left: ZplaySpacing.s8,
+                          bottom: ZplaySpacing.s8,
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              color: tokens.bg.withValues(alpha: 0.8),
+                              borderRadius: ZplayRadius.xsAll,
+                            ),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: ZplaySpacing.s4,
+                                vertical: ZplaySpacing.s2,
+                              ),
+                              child: Text(
+                                isCollection
+                                    ? 'PART ${ep.episode ?? "?"}'
+                                    : 'E${ep.episode ?? "?"}',
+                                style: ZplayType.caption
+                                    .copyWith(weight: FontWeight.w700)
+                                    .toStyle(color: tokens.textPrimary),
+                              ),
+                            ),
+                          ),
+                        ),
+                        Center(
+                          child: AnimatedOpacity(
+                            opacity: state.highlighted ? 1.0 : 0.0,
+                            duration: const Duration(milliseconds: 150),
+                            child: Container(
+                              padding: const EdgeInsets.all(10),
+                              decoration: BoxDecoration(
+                                color: tokens.textPrimary.withValues(
+                                  alpha: 0.95,
+                                ),
+                                shape: BoxShape.circle,
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: Colors.black.withValues(
+                                      alpha: 0.5,
+                                    ),
+                                    blurRadius: 10,
+                                  ),
+                                ],
+                              ),
+                              child: Icon(
+                                Icons.play_arrow_rounded,
+                                color: tokens.bg,
+                                size: 24,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
-                  ],
-                ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.all(ZplaySpacing.s12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                ep.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: ZplayType.label
+                                    .copyWith(weight: FontWeight.w600)
+                                    .toStyle(color: tokens.textPrimary),
+                              ),
+                            ),
+                            // The number moved onto the thumbnail, so it is not
+                            // repeated here; the row carries the release date.
+                            if (_releaseLabel != null) ...[
+                              const SizedBox(width: ZplaySpacing.s8),
+                              Text(
+                                _releaseLabel!,
+                                style: ZplayType.caption.toStyle(
+                                  color: tokens.textMuted,
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                        if (ep.overview != null) ...[
+                          const SizedBox(height: ZplaySpacing.s4),
+                          Text(
+                            ep.overview!,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: ZplayType.bodySmall
+                                .copyWith(height: 1.3)
+                                .toStyle(color: tokens.textSecondary),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ],
               ),
             ),
           ),

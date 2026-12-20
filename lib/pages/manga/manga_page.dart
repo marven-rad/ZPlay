@@ -59,6 +59,7 @@ class _MangaPageState extends State<MangaPage> {
   List<Map<String, dynamic>> _readingHistory = [];
   
   bool _isLoading = false;
+  String? _loadError;
   bool _isLoadingMore = false;
   int _currentPage = 1;
   String _searchQuery = '';
@@ -142,12 +143,18 @@ class _MangaPageState extends State<MangaPage> {
       _isLoading = true;
       _currentPage = 1;
       _mangaList.clear();
+      _loadError = null;
     });
-    
-    final results = await Future.wait([
-      _searchQuery.isEmpty 
+
+    String? error;
+    final results = await Future.wait<Object>([
+      (_searchQuery.isEmpty 
           ? _mangaService.getManga(page: _currentPage, tag: _selectedGenre == 'All' ? null : _selectedGenre)
-          : _mangaService.searchManga(_searchQuery, page: _currentPage),
+          : _mangaService.searchManga(_searchQuery, page: _currentPage))
+          .catchError((Object e) {
+        error = e.toString();
+        return <Manga>[];
+      }),
       _mangaService.getReadingHistory(),
     ]);
 
@@ -155,6 +162,7 @@ class _MangaPageState extends State<MangaPage> {
       setState(() {
         _mangaList = results[0] as List<Manga>;
         _readingHistory = results[1] as List<Map<String, dynamic>>;
+        _loadError = error;
         _isLoading = false;
         
         _cachedMangaList = _mangaList;
@@ -170,9 +178,14 @@ class _MangaPageState extends State<MangaPage> {
     setState(() => _isLoadingMore = true);
     
     _currentPage++;
-    final newManga = _searchQuery.isEmpty 
-        ? await _mangaService.getManga(page: _currentPage, tag: _selectedGenre == 'All' ? null : _selectedGenre)
-        : await _mangaService.searchManga(_searchQuery, page: _currentPage);
+    List<Manga> newManga = const [];
+    try {
+      newManga = _searchQuery.isEmpty 
+          ? await _mangaService.getManga(page: _currentPage, tag: _selectedGenre == 'All' ? null : _selectedGenre)
+          : await _mangaService.searchManga(_searchQuery, page: _currentPage);
+    } on MangaSourceException {
+      _currentPage--;
+    }
         
     if (mounted) {
       setState(() {
@@ -243,8 +256,8 @@ class _MangaPageState extends State<MangaPage> {
         // its own shape.
         return Dialog(
           backgroundColor: tokens.surfaceOverlay,
-          shape: const RoundedRectangleBorder(
-            borderRadius: ZplayRadius.lgAll,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(ZplayLookRadius.panel),
           ),
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 480),
@@ -271,8 +284,7 @@ class _MangaPageState extends State<MangaPage> {
                       ),
                     ],
                   ),
-                  const SizedBox(height: ZplaySpacing.s16),
-                  Divider(color: tokens.borderDefault),
+                  const SizedBox(height: ZplaySpacing.s32),
                   const SizedBox(height: ZplaySpacing.s12),
 
                   Text(
@@ -339,9 +351,7 @@ class _MangaPageState extends State<MangaPage> {
                     },
                   ),
 
-                  const SizedBox(height: ZplaySpacing.s12),
-                  Divider(color: tokens.borderDefault),
-                  const SizedBox(height: ZplaySpacing.s12),
+                  const SizedBox(height: ZplaySpacing.s40),
 
                   SizedBox(
                     width: double.infinity,
@@ -521,6 +531,35 @@ class _MangaPageState extends State<MangaPage> {
               child: CircularProgressIndicator(color: tokens.textPrimary),
             ),
           )
+        else if (_mangaList.isEmpty && _loadError != null)
+          SliverFillRemaining(
+            hasScrollBody: false,
+            child: Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    "Couldn't load manga",
+                    style: ZplayType.title.toStyle(color: tokens.textEmphasis),
+                  ),
+                  const SizedBox(height: ZplaySpacing.s8),
+                  Text(
+                    _loadError!,
+                    textAlign: TextAlign.center,
+                    style: ZplayType.body.toStyle(color: tokens.textPrimary),
+                  ),
+                  const SizedBox(height: ZplaySpacing.s16),
+                  PillButton(
+                    label: 'Retry',
+                    variant: PillVariant.secondary,
+                    icon: Icons.refresh_rounded,
+                    autofocus: true,
+                    onPressed: _loadInitialData,
+                  ),
+                ],
+              ),
+            ),
+          )
         else if (_mangaList.isEmpty)
           SliverFillRemaining(
             hasScrollBody: false,
@@ -633,7 +672,7 @@ class _MangaPageState extends State<MangaPage> {
   /// A form field is the one container this language keeps, because its fill is
   /// its content: the field sits on the bare canvas at rest and on the row's own
   /// tint once the grid is under it, and its fill keeps the query readable on
-  /// both. The border is the quiet hairline, swapped for the accent only while
+  /// both. It has no resting outline; the accent border appears only while
   /// the field actually has focus - the 1.5 dp accent outline this replaces was
   /// latched to "a query was submitted", which lit the accent on a field the user
   /// had already walked away from.
@@ -652,21 +691,21 @@ class _MangaPageState extends State<MangaPage> {
           hintStyle: ZplayType.subtitle.toStyle(color: tokens.textSecondary),
           prefixIcon: Icon(Icons.search_rounded, color: tokens.accent),
           filled: true,
-          fillColor: tokens.surface,
+          fillColor: tokens.fill,
           contentPadding: const EdgeInsets.symmetric(
             horizontal: ZplaySpacing.s20,
             vertical: ZplaySpacing.s12,
           ),
           border: OutlineInputBorder(
-            borderRadius: ZplayRadius.lgAll,
-            borderSide: tokens.hairline,
+            borderRadius: BorderRadius.circular(ZplayLookRadius.control),
+            borderSide: BorderSide.none,
           ),
           enabledBorder: OutlineInputBorder(
-            borderRadius: ZplayRadius.lgAll,
-            borderSide: tokens.hairline,
+            borderRadius: BorderRadius.circular(ZplayLookRadius.control),
+            borderSide: BorderSide.none,
           ),
           focusedBorder: OutlineInputBorder(
-            borderRadius: ZplayRadius.lgAll,
+            borderRadius: BorderRadius.circular(ZplayLookRadius.control),
             borderSide: BorderSide(color: tokens.accent, width: 1.5),
           ),
           suffixIcon: _searchQuery.isNotEmpty
@@ -726,19 +765,15 @@ class _MangaChromeAction extends StatelessWidget {
 
     return FocusableCard(
       onTap: onTap,
-      builder: (context, state) => CardFocusRing(
-        focused: state.focused,
-        radius: ZplayRadius.smAll,
-        child: SizedBox(
-          width: size,
-          height: size,
-          child: Icon(
-            icon,
-            size: 24,
-            semanticLabel: semanticLabel,
-            color: state.highlighted ? tokens.textPrimary : tokens.textEmphasis,
-            shadows: const [_shadow],
-          ),
+      builder: (context, state) => SizedBox(
+        width: size,
+        height: size,
+        child: Icon(
+          icon,
+          size: 24,
+          semanticLabel: semanticLabel,
+          color: state.highlighted ? tokens.textPrimary : tokens.textEmphasis,
+          shadows: const [_shadow],
         ),
       ),
     );
@@ -958,88 +993,82 @@ class _ContinueReadingSliderState extends State<_ContinueReadingSlider> {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                CardFocusRing(
-                  focused: state.focused,
-                  radius: ZplayRadius.smAll,
-                  child: Stack(
-                    children: [
-                      ClipRRect(
-                        borderRadius: ZplayRadius.smAll,
-                        child: SizedBox(
-                          width: sizing.cardWidth,
-                          height: sizing.posterHeight,
-                          child: coverUrl.isNotEmpty
-                              ? CachedNetworkImage(
-                                  imageUrl: coverUrl,
-                                  cacheManager: AppImageCache.manager,
-                                  fit: BoxFit.cover,
-                                  alignment: Alignment.topCenter,
-                                  errorWidget: (_, _, _) => const MissingPoster(),
-                                )
-                              : const MissingPoster(),
-                        ),
+                Stack(
+                  children: [
+                    ClipRRect(
+                      borderRadius: ZplayRadius.cardAll,
+                      child: SizedBox(
+                        width: sizing.cardWidth,
+                        height: sizing.posterHeight,
+                        child: coverUrl.isNotEmpty
+                            ? CachedNetworkImage(
+                                imageUrl: coverUrl,
+                                cacheManager: AppImageCache.manager,
+                                fit: BoxFit.cover,
+                                alignment: Alignment.topCenter,
+                                errorWidget: (_, _, _) => const MissingPoster(),
+                              )
+                            : const MissingPoster(),
                       ),
-                      if (chapterLabel.isNotEmpty)
-                        Positioned(
-                          left: ZplaySpacing.s8,
-                          bottom: ZplaySpacing.s8,
-                          child: DecoratedBox(
-                            decoration: BoxDecoration(
-                              color: tokens.bg.withValues(alpha: 0.85),
-                              borderRadius: ZplayRadius.xsAll,
+                    ),
+                    if (chapterLabel.isNotEmpty)
+                      Positioned(
+                        left: ZplaySpacing.s8,
+                        bottom: ZplaySpacing.s8,
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: tokens.bg.withValues(alpha: 0.85),
+                            borderRadius: BorderRadius.circular(
+                              ZplayLookRadius.tag,
                             ),
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: ZplaySpacing.s4,
-                                vertical: ZplaySpacing.s2,
-                              ),
-                              child: Text(
-                                chapterLabel,
-                                style: ZplayType.caption
-                                    .copyWith(weight: FontWeight.w700)
-                                    .toStyle(color: tokens.textPrimary),
-                              ),
+                          ),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: ZplaySpacing.s4,
+                              vertical: ZplaySpacing.s2,
+                            ),
+                            child: Text(
+                              chapterLabel,
+                              style: ZplayType.caption
+                                  .copyWith(weight: FontWeight.w700)
+                                  .toStyle(color: tokens.textPrimary),
                             ),
                           ),
                         ),
-                      // Removing an entry stays available on the shelf, where
-                      // the entry is. It is a focus target of its own, so the
-                      // remote can reach it without a long press.
-                      Positioned(
-                        top: 0,
-                        right: 0,
-                        child: Tooltip(
-                          message: 'Remove from Continue Reading',
-                          child: FocusableCard(
-                            onTap: () => widget.onRemove(mangaId),
-                            builder: (context, closeState) => CardFocusRing(
-                              focused: closeState.focused,
-                              radius: ZplayRadius.fullAll,
-                              child: SizedBox(
-                                width: removeSize,
-                                height: removeSize,
-                                child: Center(
-                                  child: Container(
-                                    width: ZplaySpacing.s24,
-                                    height: ZplaySpacing.s24,
-                                    decoration: BoxDecoration(
-                                      color: tokens.bg.withValues(alpha: 0.75),
-                                      shape: BoxShape.circle,
-                                    ),
-                                    child: Icon(
-                                      Icons.close_rounded,
-                                      color: tokens.textPrimary,
-                                      size: 16,
-                                    ),
-                                  ),
+                      ),
+                    // Removing an entry stays available on the shelf, where
+                    // the entry is. It is a focus target of its own, so the
+                    // remote can reach it without a long press.
+                    Positioned(
+                      top: 0,
+                      right: 0,
+                      child: Tooltip(
+                        message: 'Remove from Continue Reading',
+                        child: FocusableCard(
+                          onTap: () => widget.onRemove(mangaId),
+                          builder: (context, closeState) => SizedBox(
+                            width: removeSize,
+                            height: removeSize,
+                            child: Center(
+                              child: Container(
+                                width: ZplaySpacing.s24,
+                                height: ZplaySpacing.s24,
+                                decoration: BoxDecoration(
+                                  color: tokens.bg.withValues(alpha: 0.75),
+                                  shape: BoxShape.circle,
+                                ),
+                                child: Icon(
+                                  Icons.close_rounded,
+                                  color: tokens.textPrimary,
+                                  size: 16,
                                 ),
                               ),
                             ),
                           ),
                         ),
                       ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
                 const SizedBox(height: ZplaySpacing.s8),
                 // Both lines are `Flexible`: the rail height is computed from the
@@ -1119,25 +1148,19 @@ class _ClearGenreChip extends StatelessWidget {
       message: tooltip,
       child: FocusableCard(
         onTap: onTap,
-        builder: (context, state) => CardFocusRing(
-          focused: state.focused,
-          radius: ZplayRadius.smAll,
-          child: Container(
-            height: height,
-            constraints: BoxConstraints(minWidth: height),
-            padding: const EdgeInsets.symmetric(horizontal: ZplaySpacing.s8),
-            decoration: BoxDecoration(
-              color: state.highlighted
-                  ? tokens.borderStrong
-                  : tokens.borderSubtle,
-              borderRadius: ZplayRadius.smAll,
-            ),
-            child: Center(
-              child: Icon(
-                Icons.refresh_rounded,
-                size: 18,
-                color: tokens.textEmphasis,
-              ),
+        builder: (context, state) => Container(
+          height: height,
+          constraints: BoxConstraints(minWidth: height),
+          padding: const EdgeInsets.symmetric(horizontal: ZplaySpacing.s8),
+          decoration: BoxDecoration(
+            color: state.highlighted ? tokens.fillHover : tokens.fill,
+            borderRadius: BorderRadius.circular(ZplayLookRadius.chip),
+          ),
+          child: Center(
+            child: Icon(
+              Icons.refresh_rounded,
+              size: 18,
+              color: tokens.textEmphasis,
             ),
           ),
         ),

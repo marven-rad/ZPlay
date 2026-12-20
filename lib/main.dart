@@ -1,3 +1,5 @@
+import 'dpad/dpad_host.dart';
+import 'dpad/input_mode_tracker.dart';
 import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
@@ -21,6 +23,8 @@ import './services/theme/custom_background_service.dart';
 import './services/theme/glass_settings.dart';
 import './services/audiobook/audiobook_settings.dart';
 import './services/home/home_page_settings.dart';
+import './services/playback/autoplay_settings.dart';
+import './services/playback/quick_play_settings.dart';
 import './services/layout/device_profile.dart';
 import './services/layout/focus_debug.dart';
 import './services/iptv/iptv_controller.dart';
@@ -31,6 +35,8 @@ import './services/music/music_settings.dart';
 import './services/music/qobuz_music_service.dart';
 import './services/metadata/tmdb_service.dart';
 import './services/my_list/my_list_service.dart';
+import './services/addon/addon_clip_flag.dart';
+import './services/debrid/debrid_key_health.dart';
 import './services/debrid/debrid_rejection_store.dart';
 import './services/debrid/debrid_service.dart';
 import './services/stream/torrent_stream_service.dart';
@@ -95,6 +101,8 @@ void main() async {
     // The first frame mounts the shell, which mounts HomePage, and HomePage
     // listens to these.
     HomePageSettings.initialize(),
+    QuickPlaySettings.load(),
+    AutoplaySettings.load(),
     MyListService.initialize(),
     ContinueWatchingService.initialize(),
     CustomBackgroundService.initialize(),
@@ -153,6 +161,10 @@ Future<void> _initializeDeferredServices() async {
     guard('QobuzMusicService', QobuzMusicService.instance.initialize),
     guard('P2pSettingsService', P2pSettingsService.initialize),
     guard('DebridService', DebridService.refreshDebridReady),
+    guard('DebridKeyHealth', () async {
+      DebridKeyHealth.start();
+    }),
+    guard('AddonClipFlag', AddonClipFlag.load),
     guard('DebridRejectionStore', DebridRejectionStore.instance.initialize),
     guard('TmdbService', TmdbService.initialize),
     guard('ServiceCredentials', ServiceCredentials.initialize),
@@ -176,21 +188,6 @@ class _ZPlayAppState extends State<ZPlayApp> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
-    // **Every focus ring in this app depends on this.**
-    //
-    // `FocusManager.highlightMode` defaults to `FocusHighlightMode.touch`, and
-    // in that mode `FocusableActionDetector.onShowFocusHighlight` never fires -
-    // the platform only raises it for keyboard-style traversal. Android TV is a
-    // touch device as far as Flutter is concerned, so *no* `FocusableCard`
-    // painted its ring: cards, rail rows, settings rows and the filter pills
-    // all focused invisibly. Traversal worked perfectly the whole time, which
-    // is what made a working D-pad feel like a dead one.
-    //
-    // `highlightStrategy` is the only writable lever - `highlightMode` is
-    // read-only and derived from it - and `alwaysTraditional` pins that derived
-    // value instead of leaving it to be recomputed from the last input device.
-    FocusManager.instance.highlightStrategy =
-        FocusHighlightStrategy.alwaysTraditional;
     WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!_hasCheckedInitialUpdate) {
@@ -257,29 +254,34 @@ class _ZPlayAppState extends State<ZPlayApp> with WidgetsBindingObserver {
         return ValueListenableBuilder<AppThemePalette>(
           valueListenable: AppThemeService.currentPalette,
           builder: (context, palette, _) {
-            return MaterialApp(
-              navigatorKey: navigatorKey,
-              navigatorObservers: [BreadcrumbObserver()],
-              title: 'ZPlay',
-              debugShowCheckedModeBanner: false,
-              locale: locale,
-              localizationsDelegates: AppLocalizations.localizationsDelegates,
-              supportedLocales: AppLocalizations.supportedLocales,
-              theme: AppThemeService.createThemeData(palette),
-              scrollBehavior: const MaterialScrollBehavior().copyWith(
-                overscroll: false,
+            return InputModeTracker(
+              child: MaterialApp(
+                navigatorKey: navigatorKey,
+                navigatorObservers: [BreadcrumbObserver()],
+                title: 'ZPlay',
+                debugShowCheckedModeBanner: false,
+                locale: locale,
+                localizationsDelegates: AppLocalizations.localizationsDelegates,
+                supportedLocales: AppLocalizations.supportedLocales,
+                theme: AppThemeService.createThemeData(palette),
+                scrollBehavior: const MaterialScrollBehavior().copyWith(
+                  overscroll: false,
+                ),
+                home: const AppShell(),
+                // Android's TV guidance is explicit that a television lays out
+                // against a 960x540 dp canvas at density 320, and the platform
+                // already hands the app exactly that. Nothing is overridden here:
+                // `MediaQuery` and the render viewport agree, so a page sized from
+                // `MediaQuery` fits the screen it is drawn into.
+                builder: dpadBuilder(
+                  navigatorKey,
+                  inner: (context, child) {
+                    final app = child ?? const SizedBox.shrink();
+                    if (!kDebugMode) return app;
+                    return Stack(children: [app, const PerfHud()]);
+                  },
+                ),
               ),
-              home: const AppShell(),
-              // Android's TV guidance is explicit that a television lays out
-              // against a 960x540 dp canvas at density 320, and the platform
-              // already hands the app exactly that. Nothing is overridden here:
-              // `MediaQuery` and the render viewport agree, so a page sized from
-              // `MediaQuery` fits the screen it is drawn into.
-              builder: (context, child) {
-                final app = child ?? const SizedBox.shrink();
-                if (!kDebugMode) return app;
-                return Stack(children: [app, const PerfHud()]);
-              },
             );
           },
         );

@@ -1,10 +1,10 @@
+import '../../dpad/focusable_wrapper.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../l10n/generated/app_localizations.dart';
 import '../../l10n/l10n.dart';
 import '../../services/theme/design_tokens.dart';
-import '../common/focusable_card.dart';
 import 'player_glass.dart';
 
 /// Interactive volume slider with high-gain boost support (up to 250%).
@@ -176,8 +176,11 @@ class _PlayerVolumeControlState extends State<PlayerVolumeControl> {
               onIncrease: () => _stepBy(_arrowStep),
               onDecrease: () => _stepBy(-_arrowStep),
               excludeSemantics: true,
-              child: Focus(
+              child: FocusableWrapper(
                 focusNode: _focusNode,
+                disableScale: true,
+                useFocusGlow: false,
+                borderRadius: 6,
                 onFocusChange: (hasFocus) {
                   if (mounted) setState(() => _hasFocus = hasFocus);
                 },
@@ -200,94 +203,78 @@ class _PlayerVolumeControlState extends State<PlayerVolumeControl> {
                 // remote user can see the track holds focus before pressing an
                 // arrow. Over rather than around, so the row keeps the height it
                 // had.
-                child: CardFocusRing(
-                  focused: _hasFocus,
-                  radius: ZplayRadius.xsAll,
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onHorizontalDragUpdate: (e) =>
-                        _updateFromPosition(e.localPosition.dx),
-                    onTapDown: (e) => _updateFromPosition(e.localPosition.dx),
-                    child: Container(
-                      width: _trackWidth,
-                      height: 32,
-                      alignment: Alignment.center,
-                      child: Stack(
-                        alignment: Alignment.centerLeft,
-                        children: [
-                          // Background track
-                          Container(
-                            height: 6,
-                            width: _trackWidth,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onHorizontalDragUpdate: (e) =>
+                      _updateFromPosition(e.localPosition.dx),
+                  onTapDown: (e) => _updateFromPosition(e.localPosition.dx),
+                  child: Container(
+                    width: _trackWidth,
+                    height: 32,
+                    alignment: Alignment.center,
+                    child: Stack(
+                      alignment: Alignment.centerLeft,
+                      children: [
+                        // Background track
+                        Container(
+                          height: 6,
+                          width: _trackWidth,
                             decoration: BoxDecoration(
-                              color: tokens.textPrimary.withValues(
-                                alpha: ZplayOpacity.overlayHover,
-                              ),
+                              color: tokens.fillHover,
                               borderRadius: ZplayRadius.fullAll,
                             ),
-                          ),
+                        ),
 
-                          // 100% Threshold Notch Line
-                          Positioned(
-                            left: _trackWidth * 0.55 - 0.75,
-                            child: Container(
-                              width: 1.5,
-                              height: 9,
-                              decoration: BoxDecoration(
-                                color: tokens.textMuted,
-                                borderRadius: ZplayRadius.xsAll,
-                              ),
-                            ),
-                          ),
-
-                          // Filled track
-                          Container(
-                            height: 6,
-                            width: _trackWidth * fillFraction,
+                        // 100% Threshold Notch Line
+                        Positioned(
+                          left: _trackWidth * 0.55 - 0.75,
+                          child: Container(
+                            width: 1.5,
+                            height: 9,
                             decoration: BoxDecoration(
-                              gradient: isBoosting
-                                  ? LinearGradient(
-                                      colors: [
-                                        tokens.textPrimary,
-                                        tokens.warning,
-                                        if (widget.volume > 1.75) tokens.danger,
-                                      ],
-                                    )
-                                  : null,
-                              color: isBoosting ? null : tokens.textPrimary,
-                              borderRadius: ZplayRadius.fullAll,
+                              color: tokens.textMuted,
+                              borderRadius: ZplayRadius.xsAll,
                             ),
                           ),
+                        ),
 
-                          // Thumb dot
-                          Positioned(
-                            left: (_trackWidth * fillFraction - 6).clamp(
-                              0.0,
-                              _trackWidth - 12,
-                            ),
-                            child: Container(
-                              width: 12,
-                              height: 12,
-                              decoration: BoxDecoration(
-                                color: isBoosting
-                                    ? boostColor
-                                    : tokens.textPrimary,
-                                shape: BoxShape.circle,
-                                boxShadow: [
-                                  BoxShadow(
-                                    color: isBoosting
-                                        ? boostColor.withValues(alpha: 0.6)
-                                        : tokens.bg.withValues(alpha: 0.54),
-                                    blurRadius: isBoosting ? 6 : 4,
-                                    spreadRadius: isBoosting ? 1 : 0,
-                                    offset: const Offset(0, 1),
-                                  ),
-                                ],
-                              ),
+                        // Filled track
+                        Container(
+                          height: 6,
+                          width: _trackWidth * fillFraction,
+                          decoration: BoxDecoration(
+                            gradient: isBoosting
+                                ? LinearGradient(
+                                    colors: [
+                                      tokens.textPrimary,
+                                      tokens.warning,
+                                      if (widget.volume > 1.75) tokens.danger,
+                                    ],
+                                  )
+                                : null,
+                            color: isBoosting ? null : tokens.textPrimary,
+                            borderRadius: ZplayRadius.fullAll,
+                          ),
+                        ),
+
+                        // Thumb dot
+                        Positioned(
+                          left: (_trackWidth * fillFraction - 6).clamp(
+                            0.0,
+                            _trackWidth - 12,
+                          ),
+                          child: Container(
+                            width: 12,
+                            height: 12,
+                            decoration: BoxDecoration(
+                              color: isBoosting
+                                  ? boostColor
+                                  : tokens.textPrimary,
+                              shape: BoxShape.circle,
                             ),
                           ),
-                        ],
-                      ),
+                        ),
+                      ],
                     ),
                   ),
                 ),

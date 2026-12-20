@@ -657,7 +657,7 @@ class _AnimeGlassAppBar extends StatelessWidget {
           // the same way. This is a single-choice mode switch over two fixed
           // labels, which is what `SegmentedTabs` is for, and it paints no
           // resting box at all: the travelling accent bar and the label's own
-          // weight say which mode is on, and `CardFocusRing` is the only edge
+          // weight say which mode is on, and the focus ring is the only edge
           // it ever draws. Accent is the app's *selection* colour, so it marks
           // the mode the user is in rather than filling a button.
           SegmentedTabs<bool>(
@@ -804,19 +804,15 @@ class _AnimeChromeAction extends StatelessWidget {
 
     return FocusableCard(
       onTap: onTap,
-      builder: (_, state) => CardFocusRing(
-        focused: state.focused,
-        radius: ZplayRadius.smAll,
-        child: SizedBox(
-          width: tapTarget,
-          height: tapTarget,
-          child: Icon(
-            icon,
-            size: iconSize,
-            semanticLabel: semanticLabel,
-            color: state.highlighted ? tokens.textPrimary : tokens.textEmphasis,
-            shadows: const [_shadow],
-          ),
+      builder: (_, state) => SizedBox(
+        width: tapTarget,
+        height: tapTarget,
+        child: Icon(
+          icon,
+          size: iconSize,
+          semanticLabel: semanticLabel,
+          color: state.highlighted ? tokens.textPrimary : tokens.textEmphasis,
+          shadows: const [_shadow],
         ),
       ),
     );
@@ -968,25 +964,22 @@ class _AnimeHeroCarouselState extends State<_AnimeHeroCarousel> {
                     final active = i == _index;
                     return FocusableCard(
                       onTap: () => _goTo(i),
-                      builder: (_, state) => CardFocusRing(
-                        focused: state.focused,
-                        radius: ZplayRadius.xsAll,
-                        child: AnimatedContainer(
-                          duration: ZplayMotion.base,
-                          curve: ZplayMotion.standard,
-                          margin: const EdgeInsets.symmetric(
-                            horizontal: ZplaySpacing.s4,
-                          ),
-                          width: active ? 22 : 7,
-                          height: 7,
-                          decoration: BoxDecoration(
-                            borderRadius: ZplayRadius.xsAll,
-                            // The accent marks which slide is showing, and
-                            // nothing else. The glow that used to sit under the
-                            // active mark was a second, blurred edge saying the
-                            // same thing.
-                            color: active ? tokens.accent : tokens.textDisabled,
-                          ),
+                      builder: (_, state) => AnimatedContainer(
+                        duration: ZplayMotion.base,
+                        curve: ZplayMotion.standard,
+                        margin: const EdgeInsets.symmetric(
+                          horizontal: ZplaySpacing.s4,
+                        ),
+                        width: active ? 22 : 7,
+                        height: 7,
+                        decoration: BoxDecoration(
+                          borderRadius:
+                              BorderRadius.circular(ZplayLookRadius.tag),
+                          // The accent marks which slide is showing, and
+                          // nothing else. The glow that used to sit under the
+                          // active mark was a second, blurred edge saying the
+                          // same thing.
+                          color: active ? tokens.accent : tokens.textDisabled,
                         ),
                       ),
                     );
@@ -1182,26 +1175,15 @@ class _AnimeHeroSlide extends StatelessWidget {
                           right: isCompact ? 24 : 72,
                           child: AspectRatio(
                             aspectRatio: 2 / 3,
-                            child: DecoratedBox(
-                              decoration: BoxDecoration(
-                                borderRadius: ZplayRadius.lgAll,
-                                boxShadow: [
-                                  BoxShadow(
-                                    color: Colors.black.withValues(alpha: 0.65),
-                                    blurRadius: 36,
-                                    spreadRadius: 4,
-                                    offset: const Offset(0, 14),
-                                  ),
-                                ],
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(
+                                ZplayLookRadius.card,
                               ),
-                              child: ClipRRect(
-                                borderRadius: ZplayRadius.lgAll,
-                                child: heroArtwork(
-                                  url: effectiveUrl,
-                                  fit: BoxFit.cover,
-                                  alignment: Alignment.center,
-                                  filterQuality: FilterQuality.high,
-                                ),
+                              child: heroArtwork(
+                                url: effectiveUrl,
+                                fit: BoxFit.cover,
+                                alignment: Alignment.center,
+                                filterQuality: FilterQuality.high,
                               ),
                             ),
                           ),

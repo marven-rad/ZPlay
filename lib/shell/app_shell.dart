@@ -24,8 +24,8 @@
 /// has exactly one nav bar and exactly one page header at a time.
 library;
 
-import 'dart:math' as math;
-
+import '../dpad/dpad_root.dart';
+import '../dpad/dpad_traversal.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -41,8 +41,8 @@ import 'app_shell_scope.dart';
 import 'now_playing_bar.dart';
 import 'shell_back_guard.dart';
 import 'shell_rail.dart';
+import 'side_rail.dart';
 import 'shortcuts_sheet.dart';
-import 'skip_page_shell_focus.dart';
 
 /// The five destinations the shell can show, in bar order.
 ///
@@ -95,6 +95,23 @@ class _ToggleFullscreenIntent extends Intent {
 /// Music page. The map belongs to the shell, where the map it describes is bound.
 class _ShowShortcutsIntent extends Intent {
   const _ShowShortcutsIntent();
+}
+
+/// Opens the sheet, and steps aside (the key falls through) while [isEnabledWhen] says no.
+class _ShowShortcutsAction extends Action<_ShowShortcutsIntent> {
+  _ShowShortcutsAction({required this.isEnabledWhen, required this.onInvoke});
+
+  final bool Function() isEnabledWhen;
+  final VoidCallback onInvoke;
+
+  @override
+  bool isEnabled(_ShowShortcutsIntent intent) => isEnabledWhen();
+
+  @override
+  Object? invoke(_ShowShortcutsIntent intent) {
+    onInvoke();
+    return null;
+  }
 }
 
 /// The shell. Mount it once, above every destination and below anything pushed
@@ -156,6 +173,48 @@ class _AppShellState extends State<AppShell> {
   /// choosing any row - Browse's own included - takes the mark back off Live TV.
   bool _liveTvSelected = false;
 
+  /// Whether the left rail shows labels: while the pointer is over it, or (television) focus is in it.
+  final ValueNotifier<bool> _railExpanded = ValueNotifier<bool>(false);
+  bool _railHover = false;
+  bool _railFocus = false;
+
+  void _setRailHover(bool value) {
+    _railHover = value;
+    _railExpanded.value = _railHover || _railFocus;
+  }
+
+  // ── D-pad: the rail and the page are two regions; Left/Right cross between them ──
+  late final DpadRegionNode _navRegion = DpadRegionNode(debugLabel: 'rail', onExit: _leaveRail);
+  late final DpadRegionNode _pageRegion = DpadRegionNode(debugLabel: 'page', onExit: _leavePage);
+  final Map<String, FocusNode> _railNodes = <String, FocusNode>{};
+  FocusNode _railNode(String id) => _railNodes.putIfAbsent(id, () => FocusNode(debugLabel: 'rail: $id'));
+
+  /// The physical direction that leads from the page to the rail: towards the reading start.
+  TraversalDirection get _towardsRail =>
+      Directionality.of(context) == TextDirection.rtl ? TraversalDirection.right : TraversalDirection.left;
+
+  /// Off the page towards the rail: focus goes to the item of the section on screen.
+  bool _leavePage(TraversalDirection d) {
+    if (d != _towardsRail) return false;
+    final id = (_liveTvSelected && _slot.value == ShellSlot.browse) ? 'live' : _slot.value.name;
+    return Dpad.enter(_navRegion, prefer: _railNodes[id]);
+  }
+
+  /// Off the rail away from it: back to the page, where focus was.
+  bool _leaveRail(TraversalDirection d) {
+    if (d == _towardsRail) return false;
+    if (d == TraversalDirection.left || d == TraversalDirection.right) return Dpad.enter(_pageRegion);
+    return false;
+  }
+
+  void _railFocusChanged() {
+    final inRail = _navRegion.hasFocus;
+    if (inRail == _railFocus) return;
+    _railFocus = inRail;
+    _railExpanded.value = _railHover || _railFocus;
+  }
+
+
   /// One page per slot, built once for the shell's whole life.
   ///
   /// The list is derived from [ShellSlot.values] through [_pageFor] so the enum
@@ -180,38 +239,6 @@ class _AppShellState extends State<AppShell> {
     onSelect: _select,
     formFactor: () => _formFactor,
   );
-
-  /// The distance over which the nav bar settles from transparent to opaque.
-  ///
-  /// Home's own control row uses the same 32 dp to settle over its hero
-  /// (`_GlassAppBar._scrollThreshold`), so the chrome band across the top of the
-  /// window and the row resting inside the page fade together rather than one
-  /// trailing the other. The value is written out here rather than shared because
-  /// that constant is private to the page, and the shell must not reach into a
-  /// slot's internals: the two are one design decision, so if either moves, both
-  /// move.
-  static const double _navBlendThreshold = 32.0;
-
-  /// How far the visible slot's own scrollable has scrolled, in logical pixels.
-  ///
-  /// The nav bar is painted *over* every slot ([_layout]), so at the top of a
-  /// page it has no fill of its own and simply rests on whatever the page paints
-  /// there - Home's hero art, Browse's header, Settings' canvas. It fades its
-  /// fill and hairline back in as the page leaves its top, over
-  /// [_navBlendThreshold] of scroll, and the blend it is drawn at is derived from
-  /// this offset (`1 - clamp(offset / threshold, 0, 1)`), so a page scrolled past
-  /// the threshold gets the ordinary opaque bar.
-  ///
-  /// The shell owns this, and it measures it itself from the slots' scroll
-  /// notifications (see [_onScrollNotification]). It used to be published by
-  /// Home through the controller, which made the blend a Home-only behaviour and
-  /// a page's job to wire up; nothing a page does now is required for its nav bar
-  /// to blend, and no page can forget to.
-  ///
-  /// A value, not an animation: [ValueNotifier] only reports a change, so a page
-  /// parked at its top - the common case for the slots that do not scroll at all
-  /// - costs the bar nothing while the user works.
-  final ValueNotifier<double> _slotScrollOffset = ValueNotifier<double>(0);
 
   /// The desktop keyboard map: the conventional desktop chords plus fullscreen.
   ///
@@ -285,6 +312,12 @@ class _AppShellState extends State<AppShell> {
     SingleActivator(LogicalKeyboardKey.slash): _ShowShortcutsIntent(),
   };
 
+  /// True while a text field has focus: a typed `/` or `?` belongs to it, not to the shortcuts sheet.
+  static bool get _typing {
+    final context = FocusManager.instance.primaryFocus?.context;
+    return context?.findAncestorStateOfType<EditableTextState>() != null;
+  }
+
   /// True where the shell binds the keyboard map. Positive on purpose: a future
   /// form factor must opt in, because a shell level key that collides with a
   /// player control is a bug the user sees, while a missing shortcut is one they
@@ -311,15 +344,18 @@ class _AppShellState extends State<AppShell> {
     // cannot render against the old one, and its own `setState` joins the same
     // frame this one schedules.
     _slot.value = slot;
-    // The offset belongs to the page being left, so it cannot describe the one
-    // arriving: a scrolled Home must not leave the bar opaque over a Browse that
-    // is at its top. The tracked offset goes back to 0, which is the blended end
-    // - a slot that does not scroll, or is already at its top, shows the
-    // transparent bar over its own canvas - and the first scroll of the new slot
-    // corrects it if that page did come back scrolled.
-    _slotScrollOffset.value = 0;
     setState(() {});
     return true;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _navRegion.addListener(_railFocusChanged);
+    // A remote starts in the page; the rail is one Left away.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _formFactor == FormFactor.television) Dpad.enter(_pageRegion);
+    });
   }
 
   @override
@@ -328,42 +364,19 @@ class _AppShellState extends State<AppShell> {
     // [AppShellScope], which goes away with this state, so nothing can hold a
     // listener on a disposed notifier.
     _slot.dispose();
-    _slotScrollOffset.dispose();
     // Before the controller goes: a page torn down with a live claim would
     // otherwise leave the guard holding a callback that closes over a dead
     // element. Pages do release their own, but the shell is the one object that
     // outlives them all.
-    _controller.clearBackClaim();
     _controller.dispose();
+    _navRegion.removeListener(_railFocusChanged);
+    _navRegion.dispose();
+    _pageRegion.dispose();
+    for (final node in _railNodes.values) {
+      node.dispose();
+    }
+    _railExpanded.dispose();
     super.dispose();
-  }
-
-  /// Tracks the visible slot's own scroll, so the nav bar can blend over
-  /// whatever the page paints under it.
-  ///
-  /// **`depth == 0` is how "the page's own scroll" is told apart from a scroller
-  /// inside it.** [ScrollNotification.depth] counts the viewports a notification
-  /// has bubbled through between its scrollable and this listener, so the
-  /// scrollable a page mounts *is* depth 0 and everything nested in it arrives at
-  /// depth 1 or more: Browse's vertical rails, the week strip inside a calendar,
-  /// the video list inside a details row. A page is free to park nested vertical
-  /// scrollables wherever it likes - the shell simply does not read them, and the
-  /// bar keeps blending against the page's own movement.
-  ///
-  /// `Axis.vertical` filters what is left: a slot whose outermost scrollable is a
-  /// horizontal rail (a poster row on a page that otherwise fits, a settings
-  /// carousel) would otherwise arrive at depth 0 and drive a vertical fade with
-  /// its sideways offset. Only a vertical offset means "how far the page has
-  /// moved".
-  ///
-  /// Returns false because the notification is observed, not consumed: it keeps
-  /// bubbling to whatever else is listening (`Scrollbar`, a page's own
-  /// `NotificationListener`), and the bar only ever reacts to it.
-  bool _onScrollNotification(ScrollNotification notification) {
-    if (notification.depth != 0) return false;
-    if (notification.metrics.axis != Axis.vertical) return false;
-    _slotScrollOffset.value = notification.metrics.pixels;
-    return false;
   }
 
   /// The page for a slot, exhaustive by construction: a new [ShellSlot] fails to
@@ -400,118 +413,16 @@ class _AppShellState extends State<AppShell> {
   /// for a scroll it can never show. `_layout`'s note on `FocusTraversalGroup`
   /// covers why nothing wraps what this returns.
   ///
-  /// [handOverDown] is the top bar's, and only the top bar's: DOWN out of a row
-  /// there has a page's own header row underneath it. See [_TopChromeHandover].
-  Widget _nav({double blend = 0, bool handOverDown = false}) {
-    final Widget rail = ShellRail(
+  /// The phone's bottom bar. Every other form factor has the left [SideRail] instead.
+  Widget _bottomNav() {
+    return ShellRail(
       current: _slot.value,
       liveTvSelected: _liveTvSelected,
       onSelect: _select,
       onLiveTv: _openLiveTv,
-      autofocus: _formFactor == FormFactor.television,
-      blend: blend,
+      autofocus: false,
       pageActions: _controller.pageActions,
     );
-    if (!handOverDown) return rail;
-    return _TopChromeHandover(onDown: _handOverDownToPage, child: rail);
-  }
-
-  /// How far to the side a page's own top-chrome control may sit and still count
-  /// as under the bar row the remote is standing on.
-  ///
-  /// One bar row. The bar's trailing cluster is its own label plus its padding,
-  /// so its box runs to within the bar's trailing inset of the window edge, and a
-  /// page's own trailing control is inset by less than that: Home's calendar sits
-  /// inside the fullscreen row's own box. The bar's leading destinations are
-  /// hundreds of dp away from it, so DOWN from those still behaves exactly as the
-  /// framework's own search has it. The margin is also what makes the hand-over
-  /// survive a label that resizes ("Fullscreen" becomes "Exit Fullscreen") or
-  /// another language entirely: the control the remote is looking for does not
-  /// move with the name of the row above it.
-  static const double _pageChromeColumnSlack = ZplaySpacing.s48;
-
-  /// Hands DOWN out of the bar to the page's own top-chrome row, when the remote
-  /// is on a row that has one under it.
-  ///
-  /// **Why the framework's own search cannot make this move.** Directional
-  /// traversal picks the nearest candidate that overlaps the focused row's own
-  /// x-band - and a page's header row is *to the right* of every row in the bar,
-  /// so DOWN from the trailing rows finds the page's content a whole header
-  /// below instead and skips the header entirely. On Home that is the calendar
-  /// glyph: on a television it could not be focused from the bar at all, and the
-  /// same DOWN then landed on a rail's See All.
-  ///
-  /// The page hands its control over (`AppShellController.pageTopChrome`) and
-  /// this only ever *reaches* for it, never for a control of its own; it is
-  /// checked with [FocusNode.canRequestFocus] before use, which is false for
-  /// every slot the shell is not showing and for a control whose setting has
-  /// switched it off, so a hidden page cannot take the remote.
-  bool _handOverDownToPage() {
-    final FocusNode? bar = FocusManager.instance.primaryFocus;
-    final FocusNode? target = _controller.pageTopChrome;
-    if (bar == null || target == null) return false;
-    if (!target.canRequestFocus) return false;
-    final Rect barRect = bar.rect;
-    final Rect targetRect = target.rect;
-    if (barRect.isEmpty || targetRect.isEmpty) return false;
-    // Overlap reads as a negative gap, which is inside the slack by definition.
-    final double gap = math.max(
-      barRect.left - targetRect.right,
-      targetRect.left - barRect.right,
-    );
-    if (gap > _pageChromeColumnSlack) return false;
-    target.requestFocus();
-    // The row the remote stepped off, kept as the answer UP has to give: see
-    // [_handOverUpToBar].
-    _chromeEntrySource = bar;
-    return true;
-  }
-
-  /// The bar row the remote last came down from, and so the row that UP out of
-  /// that page's own top row goes back to.
-  ///
-  /// Recorded by [_handOverDownToPage], which this is the inverse of, rather
-  /// than recomputed from the geometry: the bar's rows and a page's own top row
-  /// occupy the same column of the screen, so "which one is above this control"
-  /// has no single answer and an arrow that lands the user on a different
-  /// destination than the one they stepped off is a wrong turn even when it
-  /// moves.
-  FocusNode? _chromeEntrySource;
-
-  /// Hands the remote back up out of a page's own top-chrome row to the bar row
-  /// the hand-over came down from.
-  ///
-  /// **Why the framework's own search cannot be trusted with this move.**
-  /// Directional traversal remembers the node the last vertical move *started*
-  /// from and answers the opposite direction by returning there - hysteresis,
-  /// which is what stops a remote oscillating between two rows it can see. A
-  /// DOWN out of the calendar into the page records the calendar as that node,
-  /// and the shell then puts the remote back on the calendar with a focus
-  /// *request*, which records nothing. The record therefore survives the round
-  /// trip, and UP from the calendar spent itself returning to the calendar: the
-  /// ring stayed on the glyph, the page did not move, and the bar - the only way
-  /// off Home - could not be reached at all. Traversal was working the whole
-  /// time; it was answering a question the state had made meaningless.
-  ///
-  /// The answer is the same shape as the hand-over in the other direction: the
-  /// remote leaves the bar from a specific row and comes back to that row.
-  ///
-  /// Only ever right while the remote is standing on the control the page
-  /// published, which is the first question asked here: a page that has published
-  /// nothing, or a key pressed anywhere else in the page, is left entirely to the
-  /// page - and to the framework, whose own search is a good answer when there is
-  /// no round trip to invert.
-  bool _handOverUpToBar() {
-    final FocusNode? chrome = _controller.pageTopChrome;
-    final FocusNode? source = _chromeEntrySource;
-    if (chrome == null || source == null) return false;
-    if (!identical(FocusManager.instance.primaryFocus, chrome)) return false;
-    // The row can be unmounted with the bar: the shell rebuilds it on every
-    // scroll tick, and a request on a node no widget owns is not a move. Falling
-    // through leaves the key to the framework's own search instead.
-    if (source.context == null) return false;
-    source.requestFocus();
-    return true;
   }
 
   /// Every slot stays in the tree, so every slot has to be told when it is
@@ -526,6 +437,13 @@ class _AppShellState extends State<AppShell> {
   /// focus and screen reader halves at the point where the slots are declared, so
   /// the three boundaries sit together and a change to the widget above cannot
   /// quietly drop one of them.
+  ///
+  /// Where the rail overlays the page ([_railOverlays]) each slot but Home is padded clear of it
+  /// here, so those pages lay out exactly as they did when the shell reserved the rail's column for
+  /// all of them. Home gets the full width and keeps its own content clear
+  /// (`AppShellScope.railInset`), because its hero artwork is meant to run under the rail. The
+  /// `Padding` is always present, at zero where nothing is reserved, so crossing a form-factor
+  /// boundary never changes the tree's depth.
   List<Widget> _slotChildren() {
     final int active = _slot.value.index;
     return <Widget>[
@@ -536,29 +454,25 @@ class _AppShellState extends State<AppShell> {
             excluding: i != active,
             child: TickerMode(
               enabled: i == active,
-              // A page's own `Scaffold` installs a `Focus` node covering the
-              // whole page, and it is a candidate for directional traversal like
-              // any other. On a television that made it a wall: it took the
-              // focus the bar's autofocus released, covered every control
-              // beneath it, and no arrow could move to any of them, so the page
-              // opened and could not be used.
-              //
-              // Verified on a Chromecast with Google TV: the focus tree showed
-              // three nodes at 88,0 872x540 - one per `IndexedStack` child -
-              // and primary focus sat on the active page's. The bar row kept
-              // its ring, so it looked like navigation worked while the page
-              // underneath was unreachable.
-              //
-              // `Focus.skipTraversal` on the page node rather than excluding it,
-              // so the node stays active and the controls inside it remain
-              // ordinary candidates. Wrapping in `ExcludeFocus(excluding: true)`
-              // would take the whole page with it.
-              child: SkipPageShellFocus(child: _pages[i]),
+              child: Padding(
+                padding: EdgeInsetsDirectional.only(
+                  start: _railOverlays && i != ShellSlot.home.index
+                      ? SideRail.collapsedWidth
+                      : 0,
+                ),
+                child: _pages[i],
+              ),
             ),
           ),
         ),
     ];
   }
+
+  /// Whether the rail is painted over a full-width page area rather than beside it: a pointer
+  /// tablet or desktop. A television keeps the reserved column (the Stage 1 ten-foot contract), and
+  /// a phone has no side rail at all.
+  bool get _railOverlays =>
+      _formFactor == FormFactor.medium || _formFactor == FormFactor.expanded;
 
   /// The two placements from the prototype. The nav chrome reserves its own
   /// space either way, so a slot page never pads to clear the shell.
@@ -637,22 +551,14 @@ class _AppShellState extends State<AppShell> {
     // it is a second scope boundary, and a boundary is what stopped a remote
     // crossing between the chrome and the page. With both gone the shell is one
     // focus tree and the platform's own Cartesian search does the work.
-    final Widget content = NotificationListener<ScrollNotification>(
-      onNotification: _onScrollNotification,
-      // Above the whole slot stack, so it sees the outermost scrollable of
-      // whichever slot is showing without a page having to know the shell is
-      // watching, and without any page wiring a controller into the shell. See
-      // [_onScrollNotification] for why the depth and axis tests are what keep a
-      // nested scroller from driving the bar.
-      child: ClipRect(
-        child: IndexedStack(
-          index: _slot.value.index,
-          // Expand, not the default loose fit: the slot pages are full-window
-          // surfaces, and a loose stack would let a page size itself to its
-          // content and leave the rest of the shell showing through.
-          sizing: StackFit.expand,
-          children: _slotChildren(),
-        ),
+    final Widget content = ClipRect(
+      child: IndexedStack(
+        index: _slot.value.index,
+        // Expand, not the default loose fit: the slot pages are full-window surfaces, and a loose
+        // stack would let a page size itself to its content and leave the rest of the shell
+        // showing through.
+        sizing: StackFit.expand,
+        children: _slotChildren(),
       ),
     );
     // Animated rather than a plain child because the bar mounts at zero height
@@ -671,98 +577,48 @@ class _AppShellState extends State<AppShell> {
     // width-guarded bar beside the shell's is exactly the duplication this
     // rewrite exists to delete.
     if (_formFactor != FormFactor.compact) {
-      // **The nav bar is painted over the page, not above it.**
-      //
-      // It used to be a `Column` sibling, so it spent the window's top strip
-      // before any page began and Home's hero art could only ever start below
-      // it: a 48 dp band of shell surface across the artwork the user came to
-      // see, where the reference app shows the artwork full bleed with its
-      // destinations resting on it. The content column keeps its shape and its
-      // order - the page, then the now-playing bar at its foot - and the bar
-      // becomes a `Stack` child painted last, which is the whole of the
-      // geometry: the page's box now starts at the window's top edge and the bar
-      // sits on it.
-      //
-      // The pages still have to pay for that strip, and they do it through the
-      // same measurement they already used. The `MediaQuery` below hands them
-      // the bar's height as their top padding where it used to hand them zero,
-      // so `padding.top` goes from zero to the bar's own height while the page's
-      // box moves up by that same amount: a page positions its header, its hero
-      // bleed and its scroll inset from `padding.top`, and all of them land on
-      // exactly the window pixel they landed on before. What changes on Home is
-      // that the bleed - which reaches `padding.top` above the band - now runs
-      // to the window's top edge under the bar instead of stopping at it.
-      //
-      // `viewPadding`'s top goes to zero for the same reason it did before: the
-      // bar owns the status bar strip, and a page that reads where the system's
-      // own chrome is must not find it a second time under a bar that already
-      // covers it. Only here: the phone's nav bar is at the foot and the pages
-      // still own their top inset.
-      //
-      // **What a slot page must do about its own top inset, now that the bar
-      // blends on every slot.** The shell has done the accounting for the page:
-      // the bar's height arrives as this page's `padding.top` and the page's own
-      // box starts at the window's top edge. The page's job is then to *spend*
-      // that padding itself - offset its own header, its hero bleed and any
-      // `ScrollView`'s initial inset by
-      // `MediaQuery.paddingOf(context).top`, and leave the strip above that
-      // point transparent, showing only the page's own background or artwork,
-      // because the bar is resting on it. A `SafeArea` or a `Scaffold` `AppBar`
-      // pays the same padding by the same measurement, and a page that ignores
-      // it paints its header under the chrome. A page that instead paints an
-      // opaque band across that strip re-creates the exact seam the blended bar
-      // exists to remove, on a slot that is supposed to look calm. On a phone the
-      // nav is at the foot, nothing has spent the top inset, and the pages keep
-      // the read they had before.
-      final MediaQueryData window = MediaQuery.of(context);
-      final double navHeight = ShellRail.topBarHeightFor(context);
+      // On a television the collapsed rail's width is reserved at the start edge. On a pointer
+      // tablet or desktop the page area is the whole window and the transparent rail is painted
+      // over it, so Home's artwork runs under the rail; every other slot is padded clear of it in
+      // [_slotChildren], and so is the now-playing bar here. Either way the expanded rail floats
+      // over the page, so expanding it never reflows anything.
+      final double reserved = _railOverlays ? 0 : SideRail.collapsedWidth;
       return Stack(
         fit: StackFit.expand,
         children: <Widget>[
-          Column(
-            children: <Widget>[
-              Expanded(
-                child: MediaQuery(
-                  data: window.copyWith(
-                    padding: window.padding.copyWith(top: navHeight),
-                    viewPadding: window.viewPadding.copyWith(top: 0),
+          Padding(
+            padding: EdgeInsetsDirectional.only(start: reserved),
+            child: Column(
+              children: <Widget>[
+                Expanded(child: DpadRegion(node: _pageRegion, child: content)),
+                Padding(
+                  padding: EdgeInsetsDirectional.only(
+                    start: SideRail.collapsedWidth - reserved,
                   ),
-                  child: _PageChromeHandover(
-                    onUp: _handOverUpToBar,
-                    child: content,
-                  ),
+                  child: bar,
                 ),
-              ),
-              bar,
-            ],
+              ],
+            ),
           ),
-          // Painted last, so it is the top of the stack both ways: the art runs
-          // under it, and its rows take the pointer and the remote before
-          // anything beneath them. It is exactly as tall as the bar itself, so
-          // every pixel below it is the page.
-          //
-          // **Blended on every slot, and only while that slot is at its top.**
-          // The bar's blend is derived from the visible slot's own scroll
-          // ([_slotScrollOffset]): offset 0 is a bar with no fill at all resting
-          // on the page's canvas - Home's hero art, Browse's header, Settings'
-          // background - and it settles into the ordinary opaque bar over
-          // [_navBlendThreshold] of scroll. A slot that does not scroll, or
-          // scrolls but is sitting at its top, therefore keeps the transparent
-          // bar over its own canvas, which is the wanted result: the seam between
-          // the shell and the page is gone on every destination, not just Home.
-          Positioned(
+          PositionedDirectional(
             top: 0,
-            left: 0,
-            right: 0,
-            child: ValueListenableBuilder<double>(
-              valueListenable: _slotScrollOffset,
-              builder: (context, offset, _) => _nav(
-                blend: 1 - (offset / _navBlendThreshold).clamp(0.0, 1.0),
-                // The bar is at the top of the window here, so a page's own
-                // header row is directly under it and DOWN out of a row has to
-                // reach it. The phone's bar is at the foot and gets no such
-                // hand-over; see [_TopChromeHandover].
-                handOverDown: true,
+            bottom: 0,
+            start: 0,
+            child: MouseRegion(
+              onEnter: (_) => _setRailHover(true),
+              onExit: (_) => _setRailHover(false),
+              child: ValueListenableBuilder<bool>(
+                valueListenable: _railExpanded,
+                builder: (context, expanded, _) => SideRail(
+                  current: _slot.value,
+                  liveTvSelected: _liveTvSelected,
+                  onSelect: _select,
+                  onLiveTv: _openLiveTv,
+                  pageActions: _controller.pageActions,
+                  expanded: expanded,
+                  region: _navRegion,
+                  nodeFor: _railNode,
+                ),
               ),
             ),
           ),
@@ -773,7 +629,7 @@ class _AppShellState extends State<AppShell> {
       children: <Widget>[
         Expanded(child: content),
         bar,
-        _nav(),
+        _bottomNav(),
       ],
     );
   }
@@ -800,9 +656,14 @@ class _AppShellState extends State<AppShell> {
     return ShellBackGuard(
       current: _slot,
       onGoHome: () => _select(ShellSlot.home),
-      consumeBackClaim: _controller.consumeBackClaim,
+      consumeBackClaim: () {
+        // Back from the rail first returns to the page; only Back from the page goes Home.
+        if (_slot.value != ShellSlot.home && _navRegion.hasFocus && Dpad.enter(_pageRegion)) return true;
+        return DpadBackScope.handle();
+      },
       child: AppShellScope(
         controller: _controller,
+        railInset: _railOverlays ? SideRail.collapsedWidth : 0,
         // Shortcuts and Actions stay in the tree on every form factor, with an
         // empty map on the ones without a keyboard. Swapping the widgets out
         // instead would change the tree's depth, and a desk window dragged
@@ -825,11 +686,9 @@ class _AppShellState extends State<AppShell> {
                   return null;
                 },
               ),
-              _ShowShortcutsIntent: CallbackAction<_ShowShortcutsIntent>(
-                onInvoke: (_ShowShortcutsIntent intent) {
-                  ShortcutsSheet.show(context);
-                  return null;
-                },
+              _ShowShortcutsIntent: _ShowShortcutsAction(
+                isEnabledWhen: () => !_typing,
+                onInvoke: () => ShortcutsSheet.show(context),
               ),
             },
             // The shell paints the canvas the nav bar and every slot sit on, so
@@ -855,74 +714,4 @@ class _AppShellState extends State<AppShell> {
       ),
     );
   }
-}
-
-/// Hands DOWN out of the shell's bar to the page's own top-chrome row.
-///
-/// A [Focus] wrapper and not a `Shortcuts`/`Actions` entry, because the hand-over
-/// is only ever right while the remote is standing on a bar row: a key event
-/// bubbles from the focused node up through its ancestors, so this node sees the
-/// bar's keys and nothing else's. A DOWN inside a page cannot reach it, and
-/// nothing below the bar is affected.
-///
-/// It takes no focus and no traversal slot of its own, deliberately: a boundary
-/// here is what once stopped an arrow crossing between the chrome and a page
-/// (see `_AppShellState._layout`).
-class _TopChromeHandover extends StatelessWidget {
-  const _TopChromeHandover({required this.onDown, required this.child});
-
-  /// Answers true when the key was answered, and traversal must not also run.
-  final bool Function() onDown;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) => Focus(
-    canRequestFocus: false,
-    skipTraversal: true,
-    onKeyEvent: (node, event) {
-      if (event is KeyDownEvent &&
-          event.logicalKey == LogicalKeyboardKey.arrowDown &&
-          onDown()) {
-        return KeyEventResult.handled;
-      }
-      return KeyEventResult.ignored;
-    },
-    child: child,
-  );
-}
-
-/// Hands UP out of a page's own top-chrome row back to the bar it arrived from.
-///
-/// The mirror of [_TopChromeHandover], and a [Focus] wrapper for the same
-/// reason: it is only ever right while the remote is standing on the page's own
-/// top row, and a key event bubbles from the focused node up through its
-/// ancestors, so this node sees the page's keys and nothing else's. [onUp] asks
-/// that question of the focus itself, so a key pressed anywhere else in the page
-/// is ignored here - and, since a page's own handlers sit below this node, they
-/// have already had the chance to answer it.
-///
-/// It takes no focus and no traversal slot of its own, deliberately: a boundary
-/// here is what once stopped an arrow crossing between the chrome and a page
-/// (see `_AppShellState._layout`).
-class _PageChromeHandover extends StatelessWidget {
-  const _PageChromeHandover({required this.onUp, required this.child});
-
-  /// Answers true when the key was answered, and traversal must not also run.
-  final bool Function() onUp;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) => Focus(
-    canRequestFocus: false,
-    skipTraversal: true,
-    onKeyEvent: (node, event) {
-      if (event is KeyDownEvent &&
-          event.logicalKey == LogicalKeyboardKey.arrowUp &&
-          onUp()) {
-        return KeyEventResult.handled;
-      }
-      return KeyEventResult.ignored;
-    },
-    child: child,
-  );
 }

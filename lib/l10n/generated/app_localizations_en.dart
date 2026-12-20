@@ -687,6 +687,11 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String playerEndsAt(String time) {
+    return 'ends $time';
+  }
+
+  @override
   String get a11yOpenDetails => 'Open details';
 
   @override
@@ -724,4 +729,89 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get playerVolumeLabel => 'Volume';
+
+  @override
+  String get playerPanelSpeed => 'Speed';
+
+  @override
+  String get playerPanelAudio => 'Audio';
+
+  @override
+  String get playerPanelSubtitles => 'Subtitles';
+
+  @override
+  String get playerPanelSources => 'Sources';
+
+  @override
+  String get playerPanelEpisodes => 'Episodes';
+
+  @override
+  String get playerPanelPicture => 'Picture';
+
+  @override
+  String get playerPanelClose => 'Close';
+
+  @override
+  String get playerUpNextTitle => 'Up next';
+
+  @override
+  String playerUpNextEpisode(int season, int episode) {
+    return 'S$season E$episode';
+  }
+
+  @override
+  String get playerUpNextPlayNow => 'Play now';
+
+  @override
+  String get playerUpNextCancel => 'Cancel';
+
+  @override
+  String playerUpNextStartingIn(int seconds) {
+    return 'Starting in $seconds';
+  }
+
+  @override
+  String get settingsAutoplayNext => 'Autoplay next episode';
+
+  @override
+  String get settingsAutoplayNextHint =>
+      'Start the next episode when one ends. You can cancel from the Up next card.';
+
+  @override
+  String get playerSyncToLine => 'Sync to a line';
+
+  @override
+  String get playerSyncToLineHint => 'Pick the line you are hearing right now';
+
+  @override
+  String get playerSyncToLineSearch => 'Search lines';
+
+  @override
+  String get playerSyncToLineNoCues => 'No lines to sync to for this subtitle.';
+
+  @override
+  String get playerSyncToLineNoMatch => 'No lines match';
+
+  @override
+  String get playerSyncToLineDone => 'Synced to the selected line';
+
+  @override
+  String get playerSyncToLineUndo => 'Undo';
+
+  @override
+  String get playerSyncToLineNow => 'Now';
+
+  @override
+  String get playerSyncNudgeEarlier => 'Earlier 0.1 s';
+
+  @override
+  String get playerSyncNudgeLater => 'Later 0.1 s';
+
+  @override
+  String playerSyncOffset(String seconds) {
+    return 'Offset $seconds';
+  }
+
+  @override
+  String get playerSyncEmptyLine => '(no text)';
 }

@@ -33,8 +33,22 @@ class AppShellScope extends InheritedWidget {
   const AppShellScope({
     super.key,
     required this.controller,
+    this.railInset = 0,
     required super.child,
   });
+
+  /// How much of the page's start edge the shell's rail covers, for a page the shell lays out
+  /// *under* the rail instead of after it.
+  ///
+  /// Only Home is laid out that way, and only on a pointer tablet or desktop: its hero artwork runs
+  /// under the transparent rail to the window's edge, so Home keeps its own content (rows, the hero
+  /// text, the carousel arrow) this far in itself. Every other page is padded clear of the rail by
+  /// the shell and reads zero here, as does anything outside a shell, a phone and a television.
+  final double railInset;
+
+  /// [railInset] of the nearest shell, or zero outside one.
+  static double railInsetOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<AppShellScope>()?.railInset ?? 0;
 
   /// The live shell controller. The shell creates one for its whole lifetime and
   /// never swaps it, which is what lets [updateShouldNotify] be false.
@@ -55,8 +69,12 @@ class AppShellScope extends InheritedWidget {
   /// life and the fact a page can observe, the selected slot, is published as a
   /// [ValueListenable] instead, so notifying dependents here would rebuild every
   /// reader of the scope on each switch for a value that did not change.
+  ///
+  /// [railInset] is the exception: it changes only when the window crosses a form-factor
+  /// boundary, and the page laid out under the rail has to follow it.
   @override
-  bool updateShouldNotify(AppShellScope oldWidget) => false;
+  bool updateShouldNotify(AppShellScope oldWidget) =>
+      oldWidget.railInset != railInset;
 }
 
 /// What a page gets when it reaches the shell.
@@ -91,27 +109,6 @@ class AppShellController {
     BrowseVertical.moviesAndTv,
   );
 
-  /// The focus node of the visible slot page's own top-chrome row, when it has
-  /// one.
-  ///
-  /// The shell's bar and a page's own header are two storeys of one band, and
-  /// the remote's DOWN out of the bar is geometric: it only considers candidates
-  /// that overlap the focused row's own x-band, and a page's header row sits to
-  /// the *right* of every row in the bar. So DOWN from the trailing rows skipped
-  /// the page's own row entirely and landed on the first ring of content a whole
-  /// header below it - on Home that made the calendar glyph unreachable from the
-  /// bar, and the same key press landed on a rail's See All instead.
-  ///
-  /// Written by the page that owns the row and read by the bar's `_TopChromeHandover`
-  /// at key time, never held for longer: a plain field rather than a listenable,
-  /// because the shell only ever needs the answer while a key is being handled
-  /// and a rebuild is not part of that.
-  ///
-  /// The shell never trusts it blindly. [FocusNode.canRequestFocus] is false for
-  /// every slot the shell is not showing (`ExcludeFocus`) and for a node whose
-  /// control is not on screen, and a control that has never been laid out
-  /// reports an empty rect - so a stale handle can never take the remote.
-  FocusNode? pageTopChrome;
 
   /// Actions the current page lends to the shell's bar, drawn as icons in the
   /// floating nav capsule on desktop and tablet (see `ShellRail`). Home puts its
@@ -170,64 +167,6 @@ class AppShellController {
     _onSelect(ShellSlot.browse);
   }
 
-  /// A page that wants the next back press for itself, while it is up.
-  ///
-  /// **Why this exists.** `ShellBackGuard` is the root route's only pop entry,
-  /// so Android's back arrives there whichever page is on screen - and a page
-  /// cannot refuse the press from below. A `Focus.onKeyEvent` that answers a
-  /// `goBack` decides only what *it* does; the platform message is delivered on
-  /// its own path, and the framework's `KeyEventResult.handled` never reaches
-  /// it. Measured on a device with a transient overlay open: one press closed
-  /// the overlay (the page's key handler) *and* ran the guard's go-Home policy
-  /// 47 ms later, and the slot switch that followed made the control the page
-  /// had just re-focused unfocusable - so the ring landed on the bar.
-  ///
-  /// **One claimant, the most recent.** Registrations nest in practice (a
-  /// player opens a menu over a menu) but only the topmost layer is the one the
-  /// user is looking at, so a stack with a single live owner is the honest
-  /// shape: the last registration wins, and releasing a claim that is no longer
-  /// on top is a no-op rather than an unwind of somebody else's.
-  ///
-  /// The guard calls the claim instead of applying its own policy, and the
-  /// claimant is responsible for the whole press - closing its overlay and
-  /// putting focus back where it belongs.
-  VoidCallback? _backClaim;
-
-  /// True while some page is claiming the back press.
-  bool get hasBackClaim => _backClaim != null;
-
-  /// Takes the back press until [releaseBackClaim], returning an idempotent
-  /// callback that gives up the claim.
-  ///
-  /// [claim] runs *instead of* the shell's go-Home/exit policy, so a claimant
-  /// that is silently unmounted would swallow the press and strand the viewer -
-  /// which is why releasing is wrapped for repeat calls and why every caller
-  /// releases from `dispose`.
-  VoidCallback claimBack(VoidCallback claim) {
-    _backClaim = claim;
-    return () {
-      if (identical(_backClaim, claim)) _backClaim = null;
-    };
-  }
-
-  /// Applies the live claim, if any. Answers whether it did.
-  bool consumeBackClaim() {
-    final claim = _backClaim;
-    if (claim == null) return false;
-    claim();
-    return true;
-  }
-
-  /// Drops any claim. Called by `AppShell` when its state dies.
-  ///
-  /// A page's own `dispose` has already released by then in every path that
-  /// unmounts a page before the shell, but the shell outlives a page that was
-  /// torn down while its claim was live, and a stale claim would eat the press
-  /// that exits the app.
-  void clearBackClaim() {
-    _backClaim = null;
-  }
-
   /// Releases the Browse vertical request channel. Called by `AppShell` when its
   /// state dies.
   ///
@@ -236,6 +175,7 @@ class AppShellController {
   /// still be listening by the time this runs.
   void dispose() {
     _browseVertical.dispose();
+    pageActions.dispose();
   }
 }
 

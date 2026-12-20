@@ -190,33 +190,18 @@ class _IptvHeroCarouselState extends State<IptvHeroCarousel> {
                               curve: Curves.easeOutCubic,
                             );
                           },
-                          builder: (context, state) => CardFocusRing(
-                            focused: state.focused,
-                            radius: ZplayRadius.xsAll,
-                            child: AnimatedContainer(
-                              duration: const Duration(milliseconds: 250),
-                              margin: const EdgeInsets.symmetric(
-                                horizontal: ZplaySpacing.s4,
-                              ),
-                              width: _currentIndex == index ? 26 : 7,
-                              height: 7,
-                              decoration: BoxDecoration(
-                                color: _currentIndex == index
-                                    ? tokens.accent
-                                    : tokens.textDisabled,
-                                borderRadius: ZplayRadius.xsAll,
-                                boxShadow: _currentIndex == index
-                                    ? [
-                                        BoxShadow(
-                                          color: tokens.accent.withValues(
-                                            alpha: 0.6,
-                                          ),
-                                          blurRadius: 8,
-                                          spreadRadius: 1,
-                                        ),
-                                      ]
-                                    : null,
-                              ),
+                          builder: (context, state) => AnimatedContainer(
+                            duration: const Duration(milliseconds: 250),
+                            margin: const EdgeInsets.symmetric(
+                              horizontal: ZplaySpacing.s4,
+                            ),
+                            width: _currentIndex == index ? 26 : 7,
+                            height: 7,
+                            decoration: BoxDecoration(
+                              color: _currentIndex == index
+                                  ? tokens.accent
+                                  : tokens.textDisabled,
+                              borderRadius: ZplayRadius.xsAll,
                             ),
                           ),
                         ),
@@ -335,14 +320,7 @@ class _IptvHeroSlide extends StatelessWidget {
                     ),
                     decoration: BoxDecoration(
                       color: tokens.danger.withValues(alpha: 0.9),
-                      borderRadius: ZplayRadius.smAll,
-                      boxShadow: [
-                        BoxShadow(
-                          color: tokens.danger.withValues(alpha: 0.5),
-                          blurRadius: 10,
-                          offset: const Offset(0, 2),
-                        ),
-                      ],
+                      borderRadius: BorderRadius.circular(ZplayLookRadius.chip),
                     ),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
@@ -369,15 +347,8 @@ class _IptvHeroSlide extends StatelessWidget {
                       vertical: 4,
                     ),
                     decoration: BoxDecoration(
-                      color: tokens.textPrimary.withValues(
-                        alpha: ZplayOpacity.borderStrong,
-                      ),
-                      borderRadius: ZplayRadius.smAll,
-                      border: Border.all(
-                        color: tokens.textPrimary.withValues(
-                          alpha: ZplayOpacity.overlayHover,
-                        ),
-                      ),
+                      color: tokens.fillStrong,
+                      borderRadius: BorderRadius.circular(ZplayLookRadius.tag),
                     ),
                     child: Text(
                       channel.category,
@@ -436,44 +407,35 @@ class _IptvHeroSlide extends StatelessWidget {
                   // Primary Watch Live Button
                   FocusableCard(
                     onTap: onWatchNow,
-                    builder: (context, state) => CardFocusRing(
-                      focused: state.focused,
-                      radius: ZplayRadius.mdAll,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: ZplaySpacing.s24,
-                          vertical: ZplaySpacing.s12,
+                    builder: (context, state) => Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: ZplaySpacing.s24,
+                        vertical: ZplaySpacing.s12,
+                      ),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(
+                          ZplayLookRadius.control,
                         ),
-                        decoration: BoxDecoration(
-                          borderRadius: ZplayRadius.mdAll,
-                          gradient: LinearGradient(
-                            colors: [tokens.accent, tokens.info],
+                        gradient: LinearGradient(
+                          colors: [tokens.accent, tokens.info],
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.play_arrow_rounded,
+                            color: tokens.onAccent,
+                            size: 22,
                           ),
-                          boxShadow: [
-                            BoxShadow(
-                              color: tokens.accent.withValues(alpha: 0.5),
-                              blurRadius: 16,
-                              offset: const Offset(0, 4),
-                            ),
-                          ],
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              Icons.play_arrow_rounded,
+                          const SizedBox(width: ZplaySpacing.s8),
+                          Text(
+                            'Watch Live',
+                            style: ZplayType.subtitle.toStyle(
                               color: tokens.onAccent,
-                              size: 22,
                             ),
-                            const SizedBox(width: ZplaySpacing.s8),
-                            Text(
-                              'Watch Live',
-                              style: ZplayType.subtitle.toStyle(
-                                color: tokens.onAccent,
-                              ),
-                            ),
-                          ],
-                        ),
+                          ),
+                        ],
                       ),
                     ),
                   ),
@@ -483,38 +445,35 @@ class _IptvHeroSlide extends StatelessWidget {
                   // Sources / Stream Selector Pill
                   FocusableCard(
                     onTap: onSourcesTap,
-                    builder: (context, state) => CardFocusRing(
-                      focused: state.focused,
-                      radius: ZplayRadius.mdAll,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 18,
-                          vertical: ZplaySpacing.s12,
+                    builder: (context, state) => Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 18,
+                        vertical: ZplaySpacing.s12,
+                      ),
+                      decoration: BoxDecoration(
+                        color: state.highlighted
+                            ? tokens.fillHover
+                            : tokens.fill,
+                        borderRadius: BorderRadius.circular(
+                          ZplayLookRadius.control,
                         ),
-                        decoration: BoxDecoration(
-                          color: tokens.textPrimary.withValues(
-                            alpha: ZplayOpacity.borderMedium,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.tune_rounded,
+                            color: tokens.textEmphasis,
+                            size: 18,
                           ),
-                          borderRadius: ZplayRadius.mdAll,
-                          border: Border.all(color: tokens.borderStrong),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              Icons.tune_rounded,
-                              color: tokens.textEmphasis,
-                              size: 18,
+                          const SizedBox(width: ZplaySpacing.s8),
+                          Text(
+                            'Stream Feeds',
+                            style: ZplayType.subtitle.toStyle(
+                              color: tokens.textPrimary,
                             ),
-                            const SizedBox(width: ZplaySpacing.s8),
-                            Text(
-                              'Stream Feeds',
-                              style: ZplayType.subtitle.toStyle(
-                                color: tokens.textPrimary,
-                              ),
-                            ),
-                          ],
-                        ),
+                          ),
+                        ],
                       ),
                     ),
                   ),
@@ -539,35 +498,21 @@ class _HeroArrowButton extends StatelessWidget {
     final tokens = context.tokens;
     return FocusableCard(
       onTap: onTap,
-      builder: (context, state) => CardFocusRing(
-        focused: state.focused,
-        radius: ZplayRadius.lgAll,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 200),
-          width: 44,
-          height: 44,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            // Arrow sits over the hero artwork: the black scrim keeps its alpha.
-            color: state.highlighted
-                ? tokens.accent
-                : tokens.bg.withValues(alpha: 0.55),
-            border: Border.all(
-              color: state.highlighted ? tokens.accent : tokens.borderStrong,
-              width: 1.2,
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: state.highlighted
-                    ? tokens.accent.withValues(alpha: 0.45)
-                    : Colors.black45,
-                blurRadius: 12,
-                offset: const Offset(0, 4),
-              ),
-            ],
-          ),
-          child: Icon(icon, color: tokens.textPrimary, size: 26),
+      builder: (context, state) => AnimatedContainer(
+        duration: const Duration(milliseconds: 200),
+        width: 44,
+        height: 44,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          // Arrow sits over the hero artwork: the black scrim keeps its alpha.
+          color: state.highlighted
+              ? tokens.accent
+              : tokens.bg.withValues(alpha: 0.55),
+          border: state.highlighted
+              ? Border.all(color: tokens.accent, width: 1.2)
+              : null,
         ),
+        child: Icon(icon, color: tokens.textPrimary, size: 26),
       ),
     );
   }

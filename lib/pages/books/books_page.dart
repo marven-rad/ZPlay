@@ -2,7 +2,7 @@ import 'dart:async';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import '../../models/book/book_result.dart';
-import '../../services/books/bookracy_service.dart';
+import '../../services/books/book_catalog_service.dart';
 import '../../services/books/continue_reading_service.dart';
 import '../../services/books/reader_settings.dart';
 import '../../services/layout/form_factor.dart';
@@ -103,7 +103,7 @@ class _BooksPageState extends State<BooksPage> {
     });
 
     try {
-      final results = await BookracyService.instance.searchBooks(
+      final results = await BookCatalogService.searchBooks(
         query: _currentQuery,
         page: _currentPage,
         limit: 80,
@@ -129,7 +129,7 @@ class _BooksPageState extends State<BooksPage> {
     setState(() => _loadingMore = true);
     try {
       _currentPage++;
-      final more = await BookracyService.instance.searchBooks(
+      final more = await BookCatalogService.searchBooks(
         query: _currentQuery,
         page: _currentPage,
         limit: 80,
@@ -320,9 +320,9 @@ class _BooksPageState extends State<BooksPage> {
   /// canvas spent repeating chrome the user is already looking at. The search
   /// field was always the row's real job and now keeps the space.
   ///
-  /// The field is the shared one - the same fill, radius and hairline the
-  /// Search page types into - and it is capped at 540 dp and anchored left, so
-  /// it reads as a field rather than as a banner spanning a television.
+  /// The field is the shared one - the same fill and radius the Search page
+  /// types into - and it is capped at 540 dp and anchored left, so it reads as
+  /// a field rather than as a banner spanning a television.
   Widget _buildHeader() {
     final tokens = context.tokens;
     return Padding(
@@ -343,8 +343,7 @@ class _BooksPageState extends State<BooksPage> {
             height: 42,
             decoration: BoxDecoration(
               color: tokens.surface,
-              borderRadius: ZplayRadius.smAll,
-              border: Border.fromBorderSide(tokens.hairline),
+              borderRadius: BorderRadius.circular(ZplayLookRadius.control),
             ),
             child: TextField(
               controller: _searchController,
@@ -388,7 +387,7 @@ class _BooksPageState extends State<BooksPage> {
   /// selectors are the shared [TabStrip] now, which paints nothing at rest and
   /// marks the chosen engine with an accent bar under its label, and the single
   /// action beside them is a [PillButton] — the app's one call-to-action shape.
-  /// [CardFocusRing] is the only edge either control ever draws.
+  /// the focus ring is the only edge either control ever draws.
   Widget _buildReaderControlBanner(bool isMobile) {
     final tokens = context.tokens;
     final television = FormFactorService.of(context) == FormFactor.television;
@@ -480,11 +479,6 @@ class _BooksPageState extends State<BooksPage> {
           TabStripOption<String?>(value: null, label: 'All Formats'),
           TabStripOption<String?>(value: 'epub', label: 'EPUB'),
           TabStripOption<String?>(value: 'pdf', label: 'PDF'),
-          TabStripOption<String?>(value: 'mobi', label: 'MOBI'),
-          TabStripOption<String?>(value: 'azw3', label: 'AZW3'),
-          TabStripOption<String?>(value: 'fb2', label: 'FB2'),
-          TabStripOption<String?>(value: 'txt', label: 'TXT'),
-          TabStripOption<String?>(value: 'cbz', label: 'CBZ'),
         ],
         selected: _selectedFormat,
         onSelected: (format) {
@@ -537,7 +531,7 @@ class _BooksSkeleton extends StatelessWidget {
                 child: DecoratedBox(
                   decoration: BoxDecoration(
                     color: tokens.surface,
-                    borderRadius: ZplayRadius.mdAll,
+                    borderRadius: ZplayRadius.cardAll,
                   ),
                 ),
               ),
@@ -545,7 +539,9 @@ class _BooksSkeleton extends StatelessWidget {
               DecoratedBox(
                 decoration: BoxDecoration(
                   color: tokens.surface,
-                  borderRadius: ZplayRadius.xsAll,
+                  borderRadius: const BorderRadius.all(
+                    Radius.circular(ZplayLookRadius.tag),
+                  ),
                 ),
                 child: const SizedBox(height: 12),
               ),
@@ -557,7 +553,9 @@ class _BooksSkeleton extends StatelessWidget {
                   child: DecoratedBox(
                     decoration: BoxDecoration(
                       color: tokens.surface,
-                      borderRadius: ZplayRadius.xsAll,
+                      borderRadius: const BorderRadius.all(
+                        Radius.circular(ZplayLookRadius.tag),
+                      ),
                     ),
                     child: const SizedBox(height: 10),
                   ),
@@ -598,138 +596,134 @@ class _BookCard extends StatelessWidget {
           // its own note about focus adding exactly one edge.
           transform: Matrix4.translationValues(0, state.hovered ? -3 : 0, 0),
           // The ring is drawn around the whole card, cover *and* caption. One
-          // edge, no resting border, no accent glow, and a cover shadow that
-          // does not change with focus, so focus adds the ring and moves
-          // nothing. The radius is the shared card radius, so a book tile and a
-          // film poster round to the same shape.
-          child: CardFocusRing(
-            focused: state.focused,
-            radius: ZplayRadius.mdAll,
-            child: Column(
-              // `stretch`, because the ring's stack lays its child out with
-              // loosened constraints: without it the card would size to its
-              // widest child instead of to the grid cell it was given.
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                // Cover Artwork
-                Expanded(
-                  child: Container(
-                    decoration: const BoxDecoration(
-                      borderRadius: ZplayRadius.mdAll,
-                      boxShadow: [ReaderTokens.shadowMd],
-                    ),
-                    child: ClipRRect(
-                      borderRadius: ZplayRadius.mdAll,
-                      child: Stack(
-                        children: [
-                          Positioned.fill(
-                            child: book.coverUrl.isNotEmpty
-                                ? CachedNetworkImage(
-                                    imageUrl: book.coverUrl,
-                                    cacheManager: AppImageCache.manager,
-                                    // The cover box is ~190 dp at its widest;
-                                    // bound the decode to ~3x so a shelf of
-                                    // covers does not hold full-resolution art.
-                                    memCacheWidth: 570,
-                                    fit: BoxFit.cover,
-                                    placeholder: (_, __) => Container(
-                                      color: tokens.surface,
-                                      child: Center(
-                                        child: Icon(Icons.menu_book_rounded, color: tokens.textDisabled, size: 36),
-                                      ),
-                                    ),
-                                    errorWidget: (_, __, ___) => Container(
-                                      color: tokens.surface,
-                                      child: Center(
-                                        child: Icon(Icons.menu_book_rounded, color: tokens.textDisabled, size: 36),
-                                      ),
-                                    ))
-                                : Container(
+          // edge, no resting border, no accent glow, so focus adds the ring and
+          // moves nothing. The radius is the shared card radius, so a book tile
+          // and a film poster round to the same shape.
+          child: Column(
+            // `stretch`, because the ring's stack lays its child out with
+            // loosened constraints: without it the card would size to its
+            // widest child instead of to the grid cell it was given.
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // Cover Artwork
+              Expanded(
+                child: Container(
+                  decoration: const BoxDecoration(
+                    borderRadius: ZplayRadius.cardAll,
+                  ),
+                  child: ClipRRect(
+                    borderRadius: ZplayRadius.cardAll,
+                    child: Stack(
+                      children: [
+                        Positioned.fill(
+                          child: book.coverUrl.isNotEmpty
+                              ? CachedNetworkImage(
+                                  imageUrl: book.coverUrl,
+                                  cacheManager: AppImageCache.manager,
+                                  // The cover box is ~190 dp at its widest;
+                                  // bound the decode to ~3x so a shelf of
+                                  // covers does not hold full-resolution art.
+                                  memCacheWidth: 570,
+                                  fit: BoxFit.cover,
+                                  placeholder: (_, __) => Container(
                                     color: tokens.surface,
                                     child: Center(
                                       child: Icon(Icons.menu_book_rounded, color: tokens.textDisabled, size: 36),
                                     ),
                                   ),
+                                  errorWidget: (_, __, ___) => Container(
+                                    color: tokens.surface,
+                                    child: Center(
+                                      child: Icon(Icons.menu_book_rounded, color: tokens.textDisabled, size: 36),
+                                    ),
+                                  ))
+                              : Container(
+                                  color: tokens.surface,
+                                  child: Center(
+                                    child: Icon(Icons.menu_book_rounded, color: tokens.textDisabled, size: 36),
+                                  ),
+                                ),
+                        ),
+
+                        // Format badge, revealed while focused. The prototype's
+                        // card anatomy puts the type badge on the focused card
+                        // and leaves a resting card bare; it is `Positioned`, so
+                        // appearing moves nothing.
+                        if (state.focused && book.bookFiletype.isNotEmpty)
+                          Positioned(
+                            top: ZplaySpacing.s8,
+                            left: ZplaySpacing.s8,
+                            child: CardTypeBadge(
+                              label: book.bookFiletype.toUpperCase(),
+                            ),
                           ),
 
-                          // Format badge, revealed while focused. The prototype's
-                          // card anatomy puts the type badge on the focused card
-                          // and leaves a resting card bare; it is `Positioned`, so
-                          // appearing moves nothing.
-                          if (state.focused)
-                            Positioned(
-                              top: ZplaySpacing.s8,
-                              left: ZplaySpacing.s8,
-                              child: CardTypeBadge(
-                                label: book.bookFiletype.toUpperCase(),
+                        // Year Tag Bottom-Right if available
+                        if (book.year.isNotEmpty)
+                          Positioned(
+                            bottom: ZplaySpacing.s8,
+                            right: ZplaySpacing.s8,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: ZplaySpacing.s4,
+                                vertical: ZplaySpacing.s2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: tokens.bg.withValues(alpha: 0.75),
+                                borderRadius: const BorderRadius.all(
+                                  Radius.circular(ZplayLookRadius.tag),
+                                ),
+                              ),
+                              child: Text(
+                                book.year,
+                                style: ZplayType.caption.toStyle(color: tokens.textEmphasis),
                               ),
                             ),
+                          ),
 
-                          // Year Tag Bottom-Right if available
-                          if (book.year.isNotEmpty)
-                            Positioned(
-                              bottom: ZplaySpacing.s8,
-                              right: ZplaySpacing.s8,
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: ZplaySpacing.s4,
-                                  vertical: ZplaySpacing.s2,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: tokens.bg.withValues(alpha: 0.75),
-                                  borderRadius: ZplayRadius.xsAll,
-                                ),
-                                child: Text(
-                                  book.year,
-                                  style: ZplayType.caption.toStyle(color: tokens.textEmphasis),
-                                ),
-                              ),
+                        // In-Progress Bar directly on Cover Bottom Edge. The
+                        // clip rounds it with the cover, so it needs no radius
+                        // of its own.
+                        if (progress != null && progress.progressPercent > 0.01)
+                          Positioned(
+                            bottom: 0,
+                            left: 0,
+                            right: 0,
+                            child: LinearProgressIndicator(
+                              value: progress.progressPercent,
+                              minHeight: ZplaySpacing.s4,
+                              backgroundColor: tokens.bg.withValues(alpha: 0.5),
+                              valueColor: AlwaysStoppedAnimation<Color>(tokens.accent),
                             ),
-
-                          // In-Progress Bar directly on Cover Bottom Edge. The
-                          // clip rounds it with the cover, so it needs no radius
-                          // of its own.
-                          if (progress != null && progress.progressPercent > 0.01)
-                            Positioned(
-                              bottom: 0,
-                              left: 0,
-                              right: 0,
-                              child: LinearProgressIndicator(
-                                value: progress.progressPercent,
-                                minHeight: ZplaySpacing.s4,
-                                backgroundColor: tokens.bg.withValues(alpha: 0.5),
-                                valueColor: AlwaysStoppedAnimation<Color>(tokens.accent),
-                              ),
-                            ),
-                        ],
-                      ),
+                          ),
+                      ],
                     ),
                   ),
                 ),
-                const SizedBox(height: ZplaySpacing.s8),
+              ),
+              const SizedBox(height: ZplaySpacing.s8),
 
-                // Title
-                Text(
-                  book.displayTitle,
-                  style: ZplayType.bodySmall
-                      .copyWith(weight: FontWeight.w600)
-                      .toStyle(color: tokens.textPrimary),
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                const SizedBox(height: ZplaySpacing.s2),
+              // Title
+              Text(
+                book.displayTitle,
+                style: ZplayType.bodySmall
+                    .copyWith(weight: FontWeight.w600)
+                    .toStyle(color: tokens.textPrimary),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+              const SizedBox(height: ZplaySpacing.s2),
 
-                // Author, and the prototype's "64% read" reading-progress caption.
-                Text(
-                  progress != null && progress.progressPercent > 0.01
-                      ? '${book.displayAuthor} · ${(progress.progressPercent * 100).round()}% read'
-                      : book.displayAuthor,
-                  style: ZplayType.caption.toStyle(color: tokens.textSecondary),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ],
-            ),
+              // Author, and the prototype's "64% read" reading-progress caption.
+              Text(
+                progress != null && progress.progressPercent > 0.01
+                    ? '${book.displayAuthor} · ${(progress.progressPercent * 100).round()}% read'
+                    : book.displayAuthor,
+                style: ZplayType.caption.toStyle(color: tokens.textSecondary),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ],
           ),
         );
       },

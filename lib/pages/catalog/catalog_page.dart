@@ -619,7 +619,7 @@ class _GenreChip extends StatelessWidget {
     // The pill used to answer both with the accent: selected was an opaque
     // accent fill, and focus painted nothing at all. A remote therefore walked
     // ten pills with nothing moving on screen, and the OK that followed applied
-    // whichever filter the invisible focus had stopped on. [CardFocusRing] is
+    // whichever filter the invisible focus had stopped on. the focus ring is
     // the app's one focus indicator and is painted over the pill's own edge, so
     // no layout moves when the ring arrives.
     //
@@ -638,32 +638,27 @@ class _GenreChip extends StatelessWidget {
     // selected fill came to touch the screen edge.
     return FocusableCard(
       onTap: onTap,
-      builder: (context, state) => CardFocusRing(
-        // The pill's own radius, so the ring hugs the shape it is drawn on.
-        radius: ZplayRadius.lgAll,
-        focused: state.focused,
-        child: AnimatedContainer(
-          duration: ZplayMotion.base,
-          padding: const EdgeInsets.symmetric(
-            horizontal: ZplaySpacing.s16,
-            vertical: ZplaySpacing.s4,
+      builder: (context, state) => AnimatedContainer(
+        duration: ZplayMotion.base,
+        padding: const EdgeInsets.symmetric(
+          horizontal: ZplaySpacing.s16,
+          vertical: ZplaySpacing.s4,
+        ),
+        decoration: BoxDecoration(
+          color: isSelected ? tokens.accentSubtle : tokens.surface,
+          borderRadius: ZplayRadius.lgAll,
+          // Always drawn, only recoloured: the border is part of the pill's
+          // box, so a border that came and went would resize the pill every
+          // time a filter was applied.
+          border: Border.all(
+            color: isSelected ? tokens.accent : tokens.borderStrong,
           ),
-          decoration: BoxDecoration(
-            color: isSelected ? tokens.accentSubtle : tokens.surface,
-            borderRadius: ZplayRadius.lgAll,
-            // Always drawn, only recoloured: the border is part of the pill's
-            // box, so a border that came and went would resize the pill every
-            // time a filter was applied.
-            border: Border.all(
-              color: isSelected ? tokens.accent : tokens.borderStrong,
-            ),
-          ),
-          alignment: Alignment.center,
-          child: Text(
-            label,
-            style: ZplayType.label.toStyle(
-              color: isSelected ? tokens.textPrimary : tokens.textEmphasis,
-            ),
+        ),
+        alignment: Alignment.center,
+        child: Text(
+          label,
+          style: ZplayType.label.toStyle(
+            color: isSelected ? tokens.textPrimary : tokens.textEmphasis,
           ),
         ),
       ),

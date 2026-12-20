@@ -1,12 +1,11 @@
 import 'dart:async';
 
-import 'package:cached_network_image/cached_network_image.dart';
-
 import '../../services/trakt/trakt_list_source.dart';
-import 'dart:math' as math;
 import 'dart:ui';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import '../../dpad/dpad_navigator.dart' show DpadKeyExtension;
 import '../../widgets/common/zplay_logo.dart';
 import 'package:liquid_glass_easy/liquid_glass_easy.dart';
 
@@ -22,13 +21,14 @@ import '../../services/theme/glass_settings.dart';
 import '../../services/home/home_page_settings.dart';
 import '../../services/collections/collections_service.dart';
 import '../../services/theme/app_theme_service.dart';
+import '../../services/theme/custom_background_service.dart';
 import '../../services/continue_watching/continue_watching_service.dart';
 import '../../services/my_list/my_list_service.dart';
+import '../../widgets/common/ambient_light.dart';
 import '../../widgets/common/animated_ambient_background.dart';
 import '../../widgets/common/card_focus_expansion.dart';
 import '../../widgets/common/custom_scroll_track.dart';
 import '../../widgets/common/error_view.dart';
-import '../../widgets/common/focusable_card.dart';
 import '../../widgets/common/rail_skeleton.dart';
 
 import '../../widgets/home/continue_watching_slider.dart';
@@ -44,7 +44,6 @@ import '../../widgets/p2p/p2p_warning_dialog.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter/services.dart';
 import '../../services/window/window_service.dart';
-import '../../services/storage/app_image_cache.dart';
 import 'home_chrome_metrics.dart';
 
 /// The ten-foot row's content height: 36 = 4 + [_televisionControlHeight] + 4.
@@ -80,11 +79,6 @@ class _HomePageState extends State<HomePage> {
   /// card that had to be scrolled to must still open. Only the key-driven scroll
   /// in [_scrollPageForKey] bumps this.
   final ValueNotifier<int> _pageScrollPulse = ValueNotifier<int>(0);
-
-  /// How far one UP or DOWN moves the page, in logical pixels. Roughly two rail
-  /// pitches, so a press carries the focus past the row it is leaving rather
-  /// than nudging the page a few pixels at a time.
-  static const double _keyScrollStep = 120;
 
   bool _loading = true;
   final List<MovieSection> _sections = [];
@@ -131,322 +125,183 @@ class _HomePageState extends State<HomePage> {
   /// inside it. See that method for why the band is one unit.
   final GlobalKey _heroKey = GlobalKey();
 
-  /// The two controls in the page's own top row, in the row's own order.
-  ///
-  /// Owned here rather than by the row, because something outside the row needs
-  /// to name them: the shell's bar, which hands DOWN out of its own rows into
-  /// this row (`AppShellController.pageTopChrome`). The row itself is stateless
-  /// and is rebuilt on every scroll tick.
-  ///
-  /// Keyed to the buttons that are actually on screen: a `FocusNode` whose
-  /// control has been switched off in Settings is not attached, so it has no
-  /// context and no rect, and the bar reads that as "there is nothing under me"
-  /// rather than focusing nothing.
-  final FocusNode _quizFocus = FocusNode(debugLabel: 'Home AI quiz');
-  final FocusNode _calendarFocus = FocusNode(debugLabel: 'Home calendar');
+  // Spotlight adapted from VyseTV (GPL-3.0, Ayman)
+  //
+  // Pointer devices only: after [_idleToSpotlight] still at the top, or a
+  // scroll up at the top, the hero takes the window and the rows below it fade
+  // out of reach. A downward scroll, Down, Escape/Back, a swipe up or a resize
+  // into the phone band leaves. Inert on a television.
+  static const Duration _idleToSpotlight = Duration(seconds: 10);
 
-  /// The page's own top row as an entry point, or null when neither of its two
-  /// actions is on screen.
-  ///
-  /// The row's *first* control, so a hand-over lands the way the row reads and
-  /// `Right` walks to the other one. The shell's bar is the only caller; see
-  /// `AppShellState._handOverDownToPage`.
-  FocusNode? get _chromeEntry {
-    for (final node in <FocusNode>[_quizFocus, _calendarFocus]) {
-      if (node.context != null) return node;
-    }
-    return null;
+  /// Leaving blocks re-entry this long, so a trackpad's momentum cannot bounce
+  /// the page straight back in.
+  static const Duration _spotlightCooldown = Duration(milliseconds: 600);
+
+  static const Duration _rowFade = Duration(milliseconds: 380);
+
+  bool _spotlight = false;
+  Timer? _idle;
+
+  /// Running for [_spotlightCooldown] after the last exit. A timer rather than
+  /// a timestamp so it follows the test clock.
+  Timer? _lastExit;
+
+  bool get _cooledDown => !(_lastExit?.isActive ?? false);
+
+  bool get _atTop =>
+      !_scrollController.hasClients || _scrollController.offset <= 1;
+
+  /// Whether this window may be in spotlight at all: a tablet or desktop
+  /// window with a hero to show. Leaving is always allowed.
+  bool get _spotlightAllowed {
+    if (FormFactorService.hasRemoteInput) return false;
+    final ff = FormFactorService.of(context);
+    if (ff != FormFactor.medium && ff != FormFactor.expanded) return false;
+    return HomePageSettings.enableSpotlight.value &&
+        _visibleFeaturedMovies.isNotEmpty;
   }
 
-  /// Publishes [_chromeEntry] for the shell's bar, and republishes whenever the
-  /// row's own furniture changes: the two settings that switch it off are read
-  /// through [_onSettingsChanged], so that is the one other moment the answer can
-  /// move.
-  void _publishChromeEntry() {
-    final shell = _shellController;
-    if (shell == null) return;
-    final entry = _chromeEntry;
-    if (identical(shell.pageTopChrome, entry)) return;
-    shell.pageTopChrome = entry;
+  /// Sitting still at the top of Home drifts into spotlight.
+  void _armIdle() {
+    _idle?.cancel();
+    _idle = null;
+    if (_spotlight || FormFactorService.hasRemoteInput) return;
+    _idle = Timer(_idleToSpotlight, () {
+      _idle = null;
+      if (!mounted || !_atTop || _showIntro || !_isHomeVisible) return;
+      if (!(ModalRoute.of(context)?.isCurrent ?? true)) return;
+      _setSpotlight(true);
+    });
   }
 
-  /// Focus that landed off-screen, and the focus manager telling us so.
-  ///
-  /// `FocusManager` is a [ChangeNotifier] that fires exactly when the primary
-  /// focus node changes (see `FocusManager._notify`), so this is the cue that
-  /// focus has moved rather than the key handler guessing whether it will.
-  FocusNode? _lastFocused;
-
-  /// How far past a viewport edge a focused widget has to sit before the arrow
-  /// key is treated as having nowhere left to go.
-  ///
-  /// Half a rail pitch. A TV card is ~118 dp wide and the 540 dp canvas is
-  /// measured against the whole window, so a threshold narrower than that
-  /// would fire while the focused card is still comfortably on screen and
-  /// swallow the key that was supposed to move focus; a larger one would let
-  /// focus leave the page entirely before the fallback took over.
-  static const double _edgeTolerance = 60;
-
-  void _onPrimaryFocusChanged() {
-    final node = FocusManager.instance.primaryFocus;
-    if (node == _lastFocused) return;
-    _lastFocused = node;
-    _revealFocused(node);
-  }
-
-  /// Where the hero band starts inside the page's scroll viewport, or null when
-  /// no hero is on screen.
-  ///
-  /// Asked of the carousel's render box rather than computed, because the page
-  /// scrolls: an arithmetic answer from the hero's own height would be wrong as
-  /// soon as anything above it moved.
-  double? _heroBandTop() {
-    if (!_scrollController.hasClients) return null;
-    final viewportBox =
-        _pageKey.currentContext?.findRenderObject() as RenderBox?;
-    if (viewportBox == null || !viewportBox.attached || !viewportBox.hasSize) {
-      return null;
-    }
-    final heroBox = _heroKey.currentContext?.findRenderObject() as RenderBox?;
-    if (heroBox == null || !heroBox.attached || !heroBox.hasSize) return null;
-    return heroBox.localToGlobal(Offset.zero).dy -
-        viewportBox.localToGlobal(Offset.zero).dy;
-  }
-
-  /// Brings a newly focused widget into the page's viewport.
-  ///
-  /// This is the half of "focus moved off-screen" that the key handler cannot
-  /// do: traversal lands on a node wherever the tree happens to put it, and if
-  /// that node is above the fold the page has to move or the user is focused on
-  /// something they cannot see. Skipped when the widget is already fully inside
-  /// the viewport, so a normal move between two cards does not nudge the page.
-  /// Room left above an anchored rail's cards for the rail's own title.
-  static const double _tvRowTitleReserve = 64;
-
-  /// Shortest focus target the row anchor applies to: taller than any ten-foot
-  /// control (48 dp), shorter than any rail card.
-  static const double _tvMinAnchoredHeight = 72;
-
-  void _revealFocused(FocusNode? node) {
-    if (!mounted || node?.context == null) return;
-    if (!_scrollController.hasClients) return;
-    final viewportBox =
-        _pageKey.currentContext?.findRenderObject() as RenderBox?;
-    if (viewportBox == null || !viewportBox.attached || !viewportBox.hasSize) {
-      return;
-    }
-
-    final targetBox = node!.context!.findRenderObject() as RenderBox?;
-    if (targetBox == null || !targetBox.attached || !targetBox.hasSize) return;
-
-    final targetGlobal = targetBox.localToGlobal(Offset.zero);
-    final viewportGlobal = viewportBox.localToGlobal(Offset.zero);
-    final targetTop = targetGlobal.dy - viewportGlobal.dy;
-    final targetBottom = targetTop + targetBox.size.height;
-    final viewportHeight = viewportBox.size.height;
-
-    // Do not scroll for whole-page or very large containers.
-    if (targetBox.size.height >= viewportHeight * 0.85) return;
-
-    final topInset = homeTopInsetFor(context);
-    // **The Netflix row anchor (television).** Every move between rails lands
-    // the focused row at the same height, just under the bar with room for its
-    // title, instead of scrolling "just enough". "Just enough" parked the last
-    // visible rail on the bottom edge, so a card that popped there had to push
-    // its details panel up over the rail above - the vertical-navigation mess.
-    // Anchored high, the panel always opens downward into empty space, and the
-    // eye always finds the focused row in the same place.
-    // Cards only: a 48 dp control (a rail's See All, a chip) keeps the minimal
-    // reveal, so moving onto one never drags the page.
-    //
-    // Ahead of the "inside the bar" early return on purpose: moving UP lands
-    // focus on a rail that is still tucked under the bar, and that is exactly
-    // the rail that has to be brought down to the anchor. Only for targets in
-    // this page's own scroll view - the bar's own items never get here.
-    final inPageScroll =
-        Scrollable.maybeOf(node.context!, axis: Axis.vertical)?.position ==
-        _scrollController.position;
-    if (FormFactorService.hasRemoteInput &&
-        inPageScroll &&
-        targetBox.size.height >= _tvMinAnchoredHeight &&
-        targetBox.size.height < viewportHeight * 0.5) {
-      final position = _scrollController.position;
-      final anchorTop = topInset + _tvRowTitleReserve;
-      final next = (position.pixels + (targetTop - anchorTop)).clamp(
-        0.0,
-        position.maxScrollExtent,
-      );
-      if ((next - position.pixels).abs() > 1.0) {
-        _scrollController.animateTo(
-          next,
-          duration: ZplayMotion.base,
-          curve: Curves.easeOutCubic,
-        );
-      }
-      return;
-    }
-
-    // If the focused target is the page's own chrome (the bar or the filter row
-    // above the list), do not scroll. A target *in* the list that is merely
-    // scrolled under the bar - the hero's CTA after the rails were anchored -
-    // is exactly what has to be revealed, so it does not take this exit.
-    if (targetBottom <= topInset && !inPageScroll) return;
-
-    // **A target inside the hero is revealed as the whole band, not as itself.**
-    //
-    // Revealing a CTA by its own rect scrolls until *it* clears the bar, which
-    // drags everything above it - the title, the metadata, the rating badge -
-    // under the bar to do it. Measured on the television: focusing "Watch Now"
-    // put the band's top row at y=-12, so "2025 · 47 min" was sliced through the
-    // middle of the text. The band is one unit and scrolling must move the
-    // whole of it.
-    final heroTop = _heroBandTop();
-    // Inside the band means between its top *and its bottom*. Testing the top
-    // alone counted every rail below the hero as "in the hero", so the reveal
-    // never scrolled down to a rail at all.
-    final heroHeight =
-        (_heroKey.currentContext?.findRenderObject() as RenderBox?)
-            ?.size
-            .height;
-    final inHero =
-        heroTop != null &&
-        targetTop >= heroTop &&
-        (heroHeight == null || targetTop < heroTop + heroHeight);
-    if (inHero) {
-      final position = _scrollController.position;
-      // Scroll *up* by exactly how far the band is intruding. `heroTop` is
-      // measured in the viewport's coordinates, so a negative value means the
-      // band is already above the bar's underside and the correction is
-      // `topInset - heroTop`; a positive one means the band is clear and the
-      // correction is zero. Signed, then clamped at 0, because scrolling up
-      // past the top of the list is not a position this list can hold.
-      final intrusion = topInset - heroTop;
-      final next = (position.pixels - math.max(0.0, intrusion)).clamp(
-        0.0,
-        position.maxScrollExtent,
-      );
-      if ((next - position.pixels).abs() > 1.0) {
-        _scrollController.animateTo(
-          next,
-          duration: ZplayMotion.base,
-          curve: Curves.easeOutCubic,
-        );
-      }
-      return;
-    }
-
-    final visibleTop = topInset + ZplaySpacing.s8;
-    final visibleBottom = viewportHeight - ZplaySpacing.s16;
-
-    final isFullyVisible =
-        targetTop >= visibleTop && targetBottom <= visibleBottom;
-    if (isFullyVisible) return;
-
-    final position = _scrollController.position;
-    double? targetOffset;
-
-    if (targetBottom > visibleBottom) {
-      final delta = targetBottom - visibleBottom;
-      targetOffset = (position.pixels + delta).clamp(
-        0.0,
-        position.maxScrollExtent,
-      );
-    } else if (targetTop < visibleTop) {
-      final delta = visibleTop - targetTop;
-      targetOffset = (position.pixels - delta).clamp(
-        0.0,
-        position.maxScrollExtent,
-      );
-    }
-
-    if (targetOffset != null && (targetOffset - position.pixels).abs() > 1.0) {
-      _scrollController.animateTo(
-        targetOffset,
-        duration: ZplayMotion.base,
-        curve: Curves.easeOutCubic,
-      );
-    }
-  }
-
-  /// Whether the page is the thing that should answer an arrow key.
-  ///
-  /// **Traversal owns the arrow key; scrolling is the fallback when traversal
-  /// has nowhere to go.** The previous handler took UP and DOWN on every press
-  /// the page could scroll, which meant a remote standing on the hero CTA could
-  /// never reach the first rail: the key was gone before `DirectionalFocusIntent`
-  /// ever saw it. The only correct time to scroll is when the focused widget is
-  /// already at the edge of the visible area, because that is the one case
-  /// where there is nothing left to traverse to.
-  bool _scrollPageForKey(LogicalKeyboardKey key) {
-    if (key != LogicalKeyboardKey.arrowUp &&
-        key != LogicalKeyboardKey.arrowDown) {
-      return false;
-    }
+  void _setSpotlight(bool value) {
+    if (!mounted || value == _spotlight) return;
+    if (value && !_spotlightAllowed) return;
+    final focusWasOnRow = value && _focusOnRow();
+    setState(() => _spotlight = value);
     final position = _scrollController.hasClients
         ? _scrollController.position
         : null;
-    final viewportBox =
-        _pageKey.currentContext?.findRenderObject() as RenderBox?;
-    final node = FocusManager.instance.primaryFocus;
-    if (position == null ||
-        viewportBox == null ||
-        !viewportBox.attached ||
-        !viewportBox.hasSize ||
-        node?.context == null) {
-      return false;
+    if (value) {
+      _idle?.cancel();
+      _idle = null;
+      // Band plus inset is the window, so the page has to rest at 0.
+      if (position != null && position.pixels != 0) {
+        final duration = ZplayMotion.of(
+          context,
+          const Duration(milliseconds: 500),
+        );
+        if (duration == Duration.zero) {
+          position.jumpTo(0);
+        } else {
+          position.animateTo(
+            0,
+            duration: duration,
+            curve: ZplayMotion.emphasized,
+          );
+        }
+      }
+      if (focusWasOnRow) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && _spotlight) HeroBanner.focusPlay(_heroKey);
+        });
+      }
+    } else {
+      _lastExit?.cancel();
+      _lastExit = Timer(_spotlightCooldown, () {});
+      if (position != null && position.pixels != 0) position.jumpTo(0);
+      _armIdle();
     }
-
-    final targetBox = node!.context!.findRenderObject() as RenderBox?;
-    if (targetBox == null || !targetBox.attached || !targetBox.hasSize) {
-      return false;
-    }
-
-    final targetGlobal = targetBox.localToGlobal(Offset.zero);
-    final viewportGlobal = viewportBox.localToGlobal(Offset.zero);
-    final targetTop = targetGlobal.dy - viewportGlobal.dy;
-    final targetBottom = targetTop + targetBox.size.height;
-    final topInset = homeTopInsetFor(context);
-
-    // If the focused widget is in the top bar or filter bar, never scroll here -
-    // let directional traversal move focus down into the page content.
-    if (targetBottom <= topInset) return false;
-
-    final visibleTop = topInset + ZplaySpacing.s8;
-    final visibleBottom = viewportBox.size.height - ZplaySpacing.s16;
-
-    if (key == LogicalKeyboardKey.arrowUp) {
-      if (position.pixels <= 0) return false;
-      // A television anchors the focused rail just under the bar (see
-      // [_revealFocused]), which is inside the usual edge tolerance - so there
-      // UP must be traversal, and the page only scrolls for a target actually
-      // tucked under the bar.
-      final upEdge = FormFactorService.hasRemoteInput
-          ? topInset
-          : visibleTop + _edgeTolerance;
-      if (targetTop > upEdge) return false;
-      // The user is scrolling the page: tell any popped card to get out of the
-      // way before the page moves under it (see [_pageScrollPulse]).
-      _pageScrollPulse.value++;
-      _scrollController.animateTo(
-        math.max(0, position.pixels - _keyScrollStep),
-        duration: ZplayMotion.base,
-        curve: Curves.easeOutCubic,
-      );
-      return true;
-    }
-
-    if (position.pixels >= position.maxScrollExtent) return false;
-    if (targetBottom < visibleBottom - _edgeTolerance) return false;
-    // Same announcement as the up branch: the page is about to move under a
-    // popped card, so the card comes down first.
-    _pageScrollPulse.value++;
-    _scrollController.animateTo(
-      math.min(position.maxScrollExtent, position.pixels + _keyScrollStep),
-      duration: ZplayMotion.base,
-      curve: Curves.easeOutCubic,
-    );
-    return true;
   }
+
+  void _leaveSpotlight() {
+    if (_spotlight) _setSpotlight(false);
+  }
+
+  bool _focusOnRow() {
+    final focused = FocusManager.instance.primaryFocus?.context;
+    return focused != null &&
+        focused.findAncestorWidgetOfExactType<_SpotlightRow>() != null;
+  }
+
+  bool get _heroFocused {
+    final focused = FocusManager.instance.primaryFocus?.context;
+    return focused != null &&
+        focused.findAncestorWidgetOfExactType<HeroBanner>() != null;
+  }
+
+  /// Any scroll is someone being here. Deliberately not an entry: a touch
+  /// pull-down at the top is a forward overscroll too, and it belongs to the
+  /// RefreshIndicator.
+  void _onPageScroll() => _armIdle();
+
+  /// No scroll in flight (a drag, a fling or a bounce back to the top).
+  bool get _pageAtRest =>
+      !_scrollController.hasClients ||
+      !_scrollController.position.isScrollingNotifier.value;
+
+  void _onPointerSignal(PointerSignalEvent e) {
+    _armIdle();
+    if (e is! PointerScrollEvent) return;
+    final dy = e.scrollDelta.dy;
+    if (_spotlight && dy > 0) {
+      _leaveSpotlight();
+    } else if (!_spotlight &&
+        dy < 0 &&
+        _atTop &&
+        _pageAtRest &&
+        _cooledDown) {
+      // Wheel up at the top: the list cannot move, and this is the one scroll
+      // gesture that enters (see _onPageScroll).
+      _setSpotlight(true);
+    }
+  }
+
+  /// Desktop trackpads send pan gestures rather than wheel ticks. They only
+  /// leave: a two-finger pull at the top is also how a trackpad reaches the
+  /// RefreshIndicator, so entry is left to the wheel, idle and Up.
+  void _onPanZoom(PointerPanZoomUpdateEvent e) {
+    _armIdle();
+    if (_spotlight && e.panDelta.dy < -4) _leaveSpotlight();
+  }
+
+  /// Touch swipe up in spotlight, measured from the drag's start so a slow
+  /// swipe counts as much as a quick one.
+  double _spotlightDragDy = 0;
+
+  /// In spotlight Left/Right browse the slides and Down or Escape/Back leave;
+  /// Up from the hero at the top enters. Anything else passes through.
+  KeyEventResult _onSpotlightKey(KeyEvent e) {
+    if (e is! KeyDownEvent && e is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+    _armIdle();
+    final key = e.logicalKey;
+    if (!_spotlight) {
+      if (key == LogicalKeyboardKey.arrowUp &&
+          e is KeyDownEvent &&
+          _atTop &&
+          _heroFocused &&
+          _spotlightAllowed) {
+        _setSpotlight(true);
+        return KeyEventResult.handled;
+      }
+      return KeyEventResult.ignored;
+    }
+    if (key == LogicalKeyboardKey.arrowRight ||
+        key == LogicalKeyboardKey.arrowLeft) {
+      // At the first or last slide the key falls through, so traversal can
+      // still take focus out to the rail.
+      final delta = key == LogicalKeyboardKey.arrowRight ? 1 : -1;
+      if (!HeroBanner.step(_heroKey, delta)) return KeyEventResult.ignored;
+    } else if (key == LogicalKeyboardKey.arrowDown || key.isBackKey) {
+      if (e is KeyDownEvent) _leaveSpotlight();
+    } else if (key != LogicalKeyboardKey.arrowUp) {
+      return KeyEventResult.ignored;
+    }
+    return KeyEventResult.handled;
+  }
+
 
   /// The rail the Top 10 is read from: the popular-films catalog, when it has
   /// at least ten titles.
@@ -506,13 +361,13 @@ class _HomePageState extends State<HomePage> {
   double? _heroBandHeight;
 
   /// Wide artwork of the slide the hero is currently showing, reported by the
-  /// carousel and painted behind the rails by [_HeroBackdropBand].
+  /// carousel and painted behind the rails by the ambient light.
   ///
   /// The hero used to scroll away and leave a flat `tokens.bg` behind the
-  /// rails. This is the artwork it was showing, kept there blurred so the
-  /// featured title reads as "still here" rather than gone. Null until the
-  /// carousel reports, and null on a slide with no wide art - which is the same
-  /// "a poster is never the background" rule the hero band itself follows.
+  /// rails. This is the artwork it was showing, kept there as a defocused glow
+  /// so the featured title reads as "still here" rather than gone. Null until
+  /// the carousel reports, and null on a slide with no wide art - which is the
+  /// same "a poster is never the background" rule the hero band itself follows.
   String? _heroBackdropUrl;
 
   /// The carousel reports the current slide's artwork; this is where it lands.
@@ -536,11 +391,12 @@ class _HomePageState extends State<HomePage> {
     ContentSettings.adultEnabled.addListener(_onAdultContentChanged);
     CollectionsService.showOnHome.addListener(_onCollectionsChanged);
     CollectionsService.collections.addListener(_onCollectionsChanged);
-    FocusManager.instance.addListener(_onPrimaryFocusChanged);
 
     _resolveIntro();
 
     _loadHome();
+    _scrollController.addListener(_onPageScroll);
+    _armIdle();
   }
 
   /// Decides whether this launch gets the splash, then starts or skips it.
@@ -612,10 +468,8 @@ class _HomePageState extends State<HomePage> {
   void _publishPageActions() {
     final shell = _shellController;
     if (shell == null) return;
-    final pointer = switch (FormFactorService.of(context)) {
-      FormFactor.medium || FormFactor.expanded => true,
-      _ => false,
-    };
+    // every form factor with the left rail carries the page's actions there (a phone has none)
+    final pointer = FormFactorService.of(context) != FormFactor.compact;
     final actions = <ShellPageAction>[
       if (pointer && _isHomeVisible && HomePageSettings.enableAiQuiz.value)
         ShellPageAction(
@@ -658,6 +512,7 @@ class _HomePageState extends State<HomePage> {
     _lastSlot = slot;
     if (returnedHome && mounted) {
       _loadHome();
+      _armIdle();
     }
   }
 
@@ -734,7 +589,9 @@ class _HomePageState extends State<HomePage> {
   @override
   void dispose() {
     _similarDebounce?.cancel();
-    FocusManager.instance.removeListener(_onPrimaryFocusChanged);
+    _idle?.cancel();
+    _lastExit?.cancel();
+    _scrollController.removeListener(_onPageScroll);
     HomePageSettings.changeNotifier.removeListener(_onSettingsChanged);
     AppThemeService.currentPalette.removeListener(_onSettingsChanged);
     MyListService.items.removeListener(_onSettingsChanged);
@@ -743,13 +600,7 @@ class _HomePageState extends State<HomePage> {
     CollectionsService.showOnHome.removeListener(_onCollectionsChanged);
     CollectionsService.collections.removeListener(_onCollectionsChanged);
     _shellController?.current.removeListener(_onSlotChanged);
-    // Cleared before the nodes die, because the bar's hand-over reads this at
-    // key time and the shell outlives this page: a handle left behind would be a
-    // disposed node the remote could be sent to.
-    _shellController?.pageTopChrome = null;
     _shellController?.pageActions.value = const <ShellPageAction>[];
-    _quizFocus.dispose();
-    _calendarFocus.dispose();
     _scrollController.dispose();
     _pageScrollPulse.dispose();
     super.dispose();
@@ -1097,6 +948,21 @@ class _HomePageState extends State<HomePage> {
     // the window's top edge under the bar.
     final appBarInset = homeTopInsetFor(context);
 
+    // On a pointer tablet or desktop the shell paints its transparent rail over this page's start
+    // edge instead of laying the page out after it, so the hero's artwork and the backdrop band run
+    // to the window's edge. Everything that is content - the rows, the skeleton, the error view -
+    // is kept this far clear of the rail here; the hero keeps its own text clear itself.
+    final railInset = AppShellScope.railInsetOf(context);
+
+    // Narrowed into the phone band (or the hero went away) while in
+    // spotlight: drawn as the normal page now, and the flag follows.
+    final spotlight = _spotlight && _spotlightAllowed;
+    if (_spotlight && !spotlight) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && !_spotlightAllowed) _leaveSpotlight();
+      });
+    }
+
     final slots = <Widget>[
       // When the tabs are *not* in the control row - a narrow pointer window -
       // they are the head of the scroll content, directly under it. This is
@@ -1140,6 +1006,7 @@ class _HomePageState extends State<HomePage> {
         HeroBanner(
           key: _heroKey,
           movies: featured,
+          spotlight: spotlight,
           onHeightChanged: (height) {
             if (mounted && height != _heroBandHeight) {
               setState(() => _heroBandHeight = height);
@@ -1229,17 +1096,8 @@ class _HomePageState extends State<HomePage> {
       SizedBox(height: ZplaySpacing.s24 + MediaQuery.paddingOf(context).bottom),
     ];
 
-    final backgroundContent = AnimatedAmbientBackground(
-      child: Stack(
-        children: [
-          // ── Hero backdrop band ──
-          //
-          // First child of the *content* stack, which is what puts it behind
-          // the rails and behind the opaque control row: the bar is a sibling
-          // overlay painted above this whole stack (see `_buildBody`), so a band
-          // drawn in here cannot bleed through it. See `_HeroBackdropBand` for
-          // why that ordering is load-bearing rather than incidental.
-          _HeroBackdropBand(url: _heroBackdropUrl, chromeTop: appBarInset),
+    final contentStack = Stack(
+      children: [
           // ── Main scrollable content ──
           // The skeleton tracks the *unfiltered* load, not the visible
           // sections.
@@ -1254,27 +1112,63 @@ class _HomePageState extends State<HomePage> {
             // The same inset the loaded page uses, so the skeleton's hero
             // placeholder sits exactly where the hero lands and nothing jumps
             // when the first section arrives.
-            _HomeSkeleton(topInset: appBarInset)
+            _ClearOfRail(
+              inset: railInset,
+              child: _HomeSkeleton(topInset: appBarInset),
+            )
           else if (_error != null && _sections.isEmpty)
-            ErrorView(error: _error, onRetry: _loadHome)
+            _ClearOfRail(
+              inset: railInset,
+              child: ErrorView(error: _error, onRetry: _loadHome),
+            )
           else
-            RefreshIndicator(
-              color: tokens.accent,
-              backgroundColor: tokens.surface,
-              onRefresh: _loadHome,
-              child: PageScrollPulse(
-                notifier: _pageScrollPulse,
-                child: ListView.builder(
-                  key: _pageKey,
-                  controller: _scrollController,
-                  clipBehavior: Clip.none,
-                  // Top padding rather than a leading spacer - see `appBarInset`.
-                  padding: EdgeInsets.only(top: appBarInset),
-                  physics: const BouncingScrollPhysics(
-                    parent: AlwaysScrollableScrollPhysics(),
+            Listener(
+              onPointerHover: (_) => _armIdle(),
+              onPointerDown: (_) => _armIdle(),
+              onPointerSignal: _onPointerSignal,
+              onPointerPanZoomUpdate: _onPanZoom,
+              child: RefreshIndicator(
+                color: tokens.accent,
+                backgroundColor: tokens.surface,
+                onRefresh: _loadHome,
+                child: PageScrollPulse(
+                  notifier: _pageScrollPulse,
+                  // Touch: the list is locked in spotlight, so a swipe up is
+                  // what brings the rows back.
+                  child: GestureDetector(
+                    onVerticalDragStart: spotlight
+                        ? (_) => _spotlightDragDy = 0
+                        : null,
+                    onVerticalDragUpdate: spotlight
+                        ? (d) {
+                            _spotlightDragDy += d.delta.dy;
+                            if (_spotlightDragDy < -24) _leaveSpotlight();
+                          }
+                        : null,
+                    child: ListView.builder(
+                      key: _pageKey,
+                      controller: _scrollController,
+                      clipBehavior: Clip.none,
+                      // Top padding rather than a leading spacer - see `appBarInset`.
+                      padding: EdgeInsets.only(top: appBarInset),
+                      physics: spotlight
+                          ? const NeverScrollableScrollPhysics()
+                          : const BouncingScrollPhysics(
+                              parent: AlwaysScrollableScrollPhysics(),
+                            ),
+                      itemCount: slots.length,
+                      // Slot 0 is the hero; everything below it is a row.
+                      itemBuilder: (context, index) => index == 0
+                          ? slots[0]
+                          : _SpotlightRow(
+                              hidden: spotlight,
+                              child: _ClearOfRail(
+                                inset: railInset,
+                                child: slots[index],
+                              ),
+                            ),
+                    ),
                   ),
-                  itemCount: slots.length,
-                  itemBuilder: (context, index) => slots[index],
                 ),
               ),
             ),
@@ -1296,17 +1190,25 @@ class _HomePageState extends State<HomePage> {
           // below it get their full 260 dp poster because nothing is displacing
           // them.
         ],
+      );
+
+    // The ambient light replaces the old blurred hero-backdrop band. A custom
+    // wallpaper wins over it; with the setting off, AnimatedAmbientBackground
+    // paints no lights, so the page stays plain black.
+    final backgroundContent = ValueListenableBuilder<CustomBackgroundData>(
+      valueListenable: CustomBackgroundService.notifier,
+      builder: (context, customBg, _) => ValueListenableBuilder<bool>(
+        valueListenable: HomePageSettings.enableAmbientLights,
+        builder: (context, lightsOn, _) {
+          if (lightsOn && !customBg.hasCustomBackground) {
+            return Ambient(
+              child: LitBy(art: _heroBackdropUrl, child: contentStack),
+            );
+          }
+          return AnimatedAmbientBackground(child: contentStack);
+        },
       ),
     );
-
-    // The shell's bar hands DOWN into this page's own top row through the handle
-    // published here. Deferred one frame because the row it names is built by
-    // this very frame - a `FocusNode` has no context until its control has been
-    // laid out - and idempotent, so the several rebuilds a slide rotation causes
-    // cost the shell nothing. See `_chromeEntry`.
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _publishChromeEntry();
-    });
 
     return Scaffold(
       backgroundColor: tokens.bg,
@@ -1315,14 +1217,15 @@ class _HomePageState extends State<HomePage> {
         skipTraversal: true,
         descendantsAreFocusable: true,
         onKeyEvent: (node, event) {
+          final focusedWidget =
+              FocusManager.instance.primaryFocus?.context?.widget;
+          if (focusedWidget is EditableText) {
+            _armIdle();
+            return KeyEventResult.ignored;
+          }
+          final spotlightResult = _onSpotlightKey(event);
+          if (spotlightResult == KeyEventResult.handled) return spotlightResult;
           if (event is KeyDownEvent) {
-            final primaryFocus = FocusManager.instance.primaryFocus;
-            if (primaryFocus != null && primaryFocus.context != null) {
-              final focusedWidget = primaryFocus.context!.widget;
-              if (focusedWidget is EditableText) {
-                return KeyEventResult.ignored;
-              }
-            }
             // Toggling lives in the shell now (F11 and the rail row), so it
             // works from every slot rather than only from this page. Escape
             // stays here: leaving fullscreen is a per-screen reflex.
@@ -1332,16 +1235,6 @@ class _HomePageState extends State<HomePage> {
                 WindowService.instance.exitFullscreen();
                 return KeyEventResult.handled;
               }
-            }
-
-            // UP and DOWN fall through to directional traversal whenever there
-            // is anywhere for focus to go, and only scroll the page when the
-            // focused widget is already sitting at the edge of the viewport.
-            // Taking them unconditionally is what stopped a remote reaching the
-            // first rail from the hero: the key never got as far as
-            // `DirectionalFocusIntent`.
-            if (_scrollPageForKey(event.logicalKey)) {
-              return KeyEventResult.handled;
             }
           }
           return KeyEventResult.ignored;
@@ -1367,8 +1260,6 @@ class _HomePageState extends State<HomePage> {
         child: _GlassAppBar(
           topPadding: topPadding,
           scrollController: _scrollController,
-          quizFocus: _quizFocus,
-          calendarFocus: _calendarFocus,
         ),
       ),
 
@@ -1383,7 +1274,9 @@ class _HomePageState extends State<HomePage> {
       // the D-pad moves focus and `_revealFocused` follows it. The width stays
       // as the *room* test and not the input test: the pill is 412 dp tall, so
       // a window narrower than this has nowhere to put it on any input.
+      // Hidden in spotlight, where the list does not scroll.
       if (!FormFactorService.hasRemoteInput &&
+          !_spotlight &&
           MediaQuery.sizeOf(context).width > 800)
         Positioned(
           right: 24,
@@ -1548,13 +1441,9 @@ class _GlassAppBar extends StatelessWidget {
   /// Supplied by the page rather than owned here: the row is rebuilt on every
   /// scroll tick, and something outside it has to name these controls - the
   /// shell's DOWN out of its nav bar. See `_HomePageState._chromeEntry`.
-  final FocusNode quizFocus;
-  final FocusNode calendarFocus;
 
   const _GlassAppBar({
     required this.topPadding,
-    required this.quizFocus,
-    required this.calendarFocus,
     this.scrollController,
   });
 
@@ -1617,20 +1506,6 @@ class _GlassAppBar extends StatelessWidget {
     // app's one focus indicator, and without it this row was the only control on
     // the screen that a remote could stand on with nothing to show for it.
     //
-    // `AnimatedBuilder` rather than a `ListenableBuilder` so the button itself is
-    // held as the child: a focus change repaints the ring and does not rebuild
-    // the button beside it.
-    Widget withRing(FocusNode node, Widget button) => AnimatedBuilder(
-      animation: node,
-      child: button,
-      builder: (context, child) => CardFocusRing(
-        focused: node.hasFocus,
-        // The top bar's own rows are pills at this size, and this row shares
-        // the band with them.
-        radius: ZplayRadius.fullAll,
-        child: child!,
-      ),
-    );
     Widget row() {
       return Row(
         children: [
@@ -1652,10 +1527,7 @@ class _GlassAppBar extends StatelessWidget {
             valueListenable: HomePageSettings.enableAiQuiz,
             builder: (context, aiQuizEnabled, _) {
               if (!aiQuizEnabled) return const SizedBox.shrink();
-              return withRing(
-                quizFocus,
-                IconButton(
-                  focusNode: quizFocus,
+              return IconButton(
                   icon: const Icon(
                     Icons.auto_awesome_rounded,
                     shadows: [iconShadow],
@@ -1672,7 +1544,6 @@ class _GlassAppBar extends StatelessWidget {
                       ),
                     );
                   },
-                ),
               );
             },
           ),
@@ -1681,10 +1552,7 @@ class _GlassAppBar extends StatelessWidget {
             valueListenable: HomePageSettings.enableCalendar,
             builder: (context, calEnabled, _) {
               if (!calEnabled) return const SizedBox.shrink();
-              return withRing(
-                calendarFocus,
-                IconButton(
-                  focusNode: calendarFocus,
+              return IconButton(
                   icon: const Icon(
                     Icons.calendar_month_rounded,
                     shadows: [iconShadow],
@@ -1699,7 +1567,6 @@ class _GlassAppBar extends StatelessWidget {
                       MaterialPageRoute(builder: (_) => const TvCalendarPage()),
                     );
                   },
-                ),
               );
             },
           ),
@@ -1811,164 +1678,72 @@ class _GlassAppBar extends StatelessWidget {
   }
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Hero Backdrop Band — the hero's artwork, blurred, behind the rails.
-// ─────────────────────────────────────────────────────────────────────────────
-
-/// The featured title's backdrop, heavily blurred and dimmed, sitting behind the
-/// scroll content so the hero reads as "still there" once it has scrolled away.
+/// Keeps a row clear of the shell's rail: [inset] in from the start edge, and clipped there.
 ///
-/// In the reference app the artwork does not leave with the band: the rails
-/// scroll over a defocused, darkened copy of it. Home used to leave a flat
-/// `tokens.bg` under the rails, which is the "the hero evaporated" look. This
-/// is that band, in one place.
-///
-/// **Why this is painted as its own blurred image and not a [BackdropFilter].**
-/// A `BackdropFilter` blurs whatever is already painted beneath it *on the frame
-/// being drawn* - which here is the scrolling list, so it would re-run a
-/// full-screen blur every scroll frame. That is the obvious implementation and
-/// it is exactly the wrong one for a 2 GB television. Instead the band draws
-/// its own small, static copy of the artwork with [ImageFiltered] and lets
-/// [RepaintBoundary] keep it cached, so scrolling the rails over it costs
-/// nothing: the blur is only recomputed when the *slide changes*, not when the
-/// page moves.
-///
-/// **Why it cannot bleed through the opaque chrome.** The control row is a
-/// `Positioned` overlay painted above this whole stack by `_buildBody`, so a
-/// band drawn as a child here is already underneath it. The clip below is not
-/// what makes that true - it is what keeps it true if the stacking is ever
-/// rearranged, and it makes the guarantee readable at the call site. A band
-/// that let even a sliver reach behind the bar would be the reverted bug: a
-/// washed-out filter row with the rails showing through it.
-///
-/// The decode is deliberately tiny ([_bandCacheWidth]). The output is blurred
-/// past recognition, so decoding a full-width still would spend RAM and decode
-/// time on detail that is thrown away by the blur. This is the single largest
-/// cost this widget would otherwise add to a memory-constrained television.
-class _HeroBackdropBand extends StatelessWidget {
-  /// Wide artwork of the current slide, or null when there is none.
-  final String? url;
+/// The clip is the one the shell's page clip used to make at the rail's edge when every page was
+/// laid out after the rail: a row's parked hover arrow and its card peeks hang past its start edge,
+/// and with the page now running under the rail they would otherwise paint beneath the icons. Only
+/// the start edge is clipped, so a focused card's growth above and below the row is untouched, and
+/// nothing is clipped at all where there is no rail over the page (phone, television).
+class _ClearOfRail extends StatelessWidget {
+  final double inset;
+  final Widget child;
 
-  /// Height of the opaque chrome above the scroll content (the control row and
-  /// its gap). The band is clipped to start below it.
-  final double chromeTop;
-
-  const _HeroBackdropBand({required this.url, required this.chromeTop});
-
-  /// Decode width for the blurred copy, in physical pixels.
-  ///
-  /// A defocused, dimmed backdrop carries no legible detail, so a small decode
-  /// is indistinguishable on screen while being far cheaper to fetch, decode and
-  /// hold in memory. The blur and the upscale do the rest.
-  static const int _bandCacheWidth = 96;
-
-  /// Blur sigma for the band.
-  ///
-  /// Heavy on purpose - this is the defocus that makes the backdrop read as
-  /// "atmosphere" rather than as a competing poster. Big enough that no face or
-  /// title in the still survives to compete with the rails' own text.
-  static const double _blurSigma = 28;
+  const _ClearOfRail({required this.inset, required this.child});
 
   @override
-  Widget build(BuildContext context) {
-    final tokens = context.tokens;
-    // No wide art on this slide, or the spotlight is off: there is nothing to
-    // stand in for, so the page keeps its plain background rather than guessing.
-    if (url == null) return const SizedBox.shrink();
-
-    return Positioned.fill(
-      // The boundary is what keeps the blur off the scroll hot path. Without
-      // one, the band and the `ListView` beside it share a composited layer, so
-      // every scroll frame would re-rasterize the blurred artwork along with the
-      // rails. With it, the blur is rastered once per slide and scrolling only
-      // re-rasters the list.
-      child: RepaintBoundary(
-        child: ClipRect(
-          // Painted from below the chrome down, so the artwork can never reach
-          // the opaque control row. See the class doc for why this matters.
-          clipper: _BelowChromeClipper(chromeTop),
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              // The blurred artwork. `ImageFiltered` (not `BackdropFilter`) so
-              // the cost is a one-off raster of a static subtree, not a
-              // per-frame blur of the scrolling list. See the class doc.
-              ImageFiltered(
-                imageFilter: ImageFilter.blur(
-                  sigmaX: _blurSigma,
-                  sigmaY: _blurSigma,
-                  // Clamp, so the blurred edge does not fade to transparent at
-                  // the band's boundary and show the page background through.
-                  tileMode: TileMode.clamp,
-                ),
-                child: CachedNetworkImage(
-                  imageUrl: url!,
-                  cacheManager: AppImageCache.manager,
-                  memCacheWidth: _bandCacheWidth,
-                  fit: BoxFit.cover,
-                  // Matches the hero's own wide-art crop: the band is the same
-                  // still defocused, so a different alignment would show the
-                  // rails a different slice of the picture than the hero.
-                  alignment: Alignment.topCenter,
-                  placeholder: (_, __) => const SizedBox.shrink(),
-                  errorWidget: (_, __, ___) => const SizedBox.shrink(),
-                ),
-              ),
-
-              // Dim, so the rails' titles and metadata stay legible over it.
-              // This is the whole point of the band - it must never compete
-              // with the content scrolling over it, only sit behind it.
-              //
-              // Deepening toward the bottom, where the rails sit: the eye
-              // expects the poster text to be against the darkest part, and the
-              // top is the part nearest the control row.
-              Positioned.fill(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      // Dark enough that the page reads as near-solid with a
-                      // faint cast of the art, and starting at exactly the
-                      // value the hero's own bottom fade ends on (0.90, see
-                      // `HeroSlide`'s scrim) so there is no seam where the
-                      // hero meets the rails.
-                      colors: [
-                        tokens.bg.withValues(alpha: 0.90),
-                        tokens.bg.withValues(alpha: 0.93),
-                        tokens.bg.withValues(alpha: 0.96),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => Padding(
+    padding: EdgeInsetsDirectional.only(start: inset),
+    child: ClipRect(
+      clipBehavior: inset > 0 ? Clip.hardEdge : Clip.none,
+      clipper: _StartEdgeClipper(Directionality.of(context)),
+      child: child,
+    ),
+  );
 }
 
-/// Clips a child to the area *below* [chromeTop], so a full-bleed background
-/// cannot paint into the page's opaque chrome at the top.
+class _StartEdgeClipper extends CustomClipper<Rect> {
+  final TextDirection direction;
+
+  const _StartEdgeClipper(this.direction);
+
+  /// Far enough to never clip anything a row draws past its other edges.
+  static const double _open = 100000;
+
+  @override
+  Rect getClip(Size size) => direction == TextDirection.rtl
+      ? Rect.fromLTRB(-_open, -_open, size.width, size.height + _open)
+      : Rect.fromLTRB(0, -_open, size.width + _open, size.height + _open);
+
+  @override
+  bool shouldReclip(_StartEdgeClipper oldClipper) =>
+      oldClipper.direction != direction;
+}
+
+/// A Home row in spotlight: faded out, unclickable and out of focus's reach.
 ///
-/// The band is already painted under the chrome by the stack order, so this is
-/// a structural guarantee rather than a visual fix: it means the band stays
-/// correct even if the overlay order changes, and it documents the requirement
-/// where the band is built.
-class _BelowChromeClipper extends CustomClipper<Rect> {
-  final double chromeTop;
+/// Faded with opacity rather than VyseTV's background-coloured overlay: the
+/// rows sit over the ambient light, and a flat `tokens.bg` sheet over them
+/// would show as a seam against the light around it.
+class _SpotlightRow extends StatelessWidget {
+  final bool hidden;
+  final Widget child;
 
-  const _BelowChromeClipper(this.chromeTop);
-
-  @override
-  Rect getClip(Size size) =>
-      Rect.fromLTWH(0, chromeTop, size.width, size.height - chromeTop);
+  const _SpotlightRow({required this.hidden, required this.child});
 
   @override
-  bool shouldReclip(_BelowChromeClipper oldClipper) =>
-      oldClipper.chromeTop != chromeTop;
+  Widget build(BuildContext context) => IgnorePointer(
+    ignoring: hidden,
+    child: ExcludeFocus(
+      excluding: hidden,
+      child: AnimatedOpacity(
+        opacity: hidden ? 0 : 1,
+        duration: ZplayMotion.of(context, _HomePageState._rowFade),
+        curve: Curves.easeOut,
+        child: child,
+      ),
+    ),
+  );
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

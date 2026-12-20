@@ -17,7 +17,7 @@ import '../common/focusable_card.dart';
 /// they draw their own keyboard, and so does this one.
 ///
 /// **What this widget is.** A QWERTY grid of [FocusableCard] keys wearing the
-/// house [CardFocusRing], so the remote walks the keys exactly like it walks
+/// house focus ring, so the remote walks the keys exactly like it walks
 /// any other row in the app, and every press edits the page's own
 /// [TextEditingController] - the field above keeps showing the query and the
 /// results keep updating through [onChanged], with no input connection and no
@@ -31,8 +31,8 @@ import '../common/focusable_card.dart';
 /// subtree, so the field's own BACK handler is not in the key path at all.
 ///
 /// **Which of the two closest BACKs is decided by [ownsBackKey]**, exactly one:
-/// inside the shell the page claims the press
-/// (`AppShellController.claimBack`), because Android delivers a back to the
+/// the page owns the press through a `DpadBackScope` (the root layer asks it
+/// first), because Android delivers a back to the
 /// root route on the `popRoute` path whatever a key handler answers; mounted
 /// without a shell - a page in a route of its own - nothing else consumes it
 /// and the key event is the only notice this widget will get.
@@ -232,7 +232,7 @@ class TvOnScreenKeyboardState extends State<TvOnScreenKeyboard> {
   /// ran the shell's go-Home policy 47 ms apart for one press - measured on the
   /// Google TV emulator - which is what threw the ring onto the bar. So BACK is
   /// answered here only in [TvOnScreenKeyboard.ownsBackKey] mode; inside the
-  /// shell the page claims it instead (`AppShellController.claimBack`) and this
+  /// shell the page's `DpadBackScope` answers it instead and this
   /// handler is inert for the down. Its key-up is still answered, because an
   /// unanswered up is re-dispatched to Android and becomes that second press.
   /// `escape` is different and stays here in both modes: it is a hardware key
@@ -449,7 +449,7 @@ class TvOnScreenKeyboardState extends State<TvOnScreenKeyboard> {
   }
 }
 
-/// One key: a [FocusableCard] wearing [CardFocusRing], the same pair every
+/// One key: a [FocusableCard] wearing the focus ring, the same pair every
 /// control a remote can land on in this app wears.
 class _TvKey extends StatelessWidget {
   const _TvKey({
@@ -476,32 +476,28 @@ class _TvKey extends StatelessWidget {
     return FocusableCard(
       focusNode: focusNode,
       onTap: onTap,
-      builder: (context, state) => CardFocusRing(
-        focused: state.focused,
-        radius: ZplayRadius.smAll,
-        child: Container(
-          height: height,
-          decoration: BoxDecoration(
-            color: accent ? tokens.accent : tokens.surface,
-            borderRadius: ZplayRadius.smAll,
-            border: Border.fromBorderSide(
-              accent ? BorderSide.none : tokens.hairline,
-            ),
+      builder: (context, state) => Container(
+        height: height,
+        decoration: BoxDecoration(
+          color: accent ? tokens.accent : tokens.surface,
+          borderRadius: ZplayRadius.smAll,
+          border: Border.fromBorderSide(
+            accent ? BorderSide.none : tokens.hairline,
           ),
-          alignment: Alignment.center,
-          child: icon != null
-              ? Icon(
-                  icon,
-                  size: 18,
-                  color: accent ? tokens.onAccent : tokens.textPrimary,
-                )
-              : Text(
-                  label,
-                  style:
-                      labelStyle ??
-                      ZplayType.subtitle.toStyle(color: tokens.textPrimary),
-                ),
         ),
+        alignment: Alignment.center,
+        child: icon != null
+            ? Icon(
+                icon,
+                size: 18,
+                color: accent ? tokens.onAccent : tokens.textPrimary,
+              )
+            : Text(
+                label,
+                style:
+                    labelStyle ??
+                    ZplayType.subtitle.toStyle(color: tokens.textPrimary),
+              ),
       ),
     );
   }

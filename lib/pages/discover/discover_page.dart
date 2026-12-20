@@ -814,19 +814,7 @@ class _DiscoverPageState extends State<DiscoverPage> {
           ),
           decoration: BoxDecoration(
             color: tokens.surfaceOverlay,
-            borderRadius: ZplayRadius.lgAll,
-            border: Border.all(
-              color: AppThemeService.currentPalette.value.primaryColor
-                  .withValues(alpha: 0.3),
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: AppThemeService.currentPalette.value.primaryColor
-                    .withValues(alpha: 0.1),
-                blurRadius: 24,
-                offset: const Offset(0, 8),
-              ),
-            ],
+            borderRadius: BorderRadius.circular(ZplayLookRadius.panel),
           ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -864,8 +852,9 @@ class _DiscoverPageState extends State<DiscoverPage> {
                       constraints: const BoxConstraints(maxHeight: 360),
                       color: tokens.surface,
                       shape: RoundedRectangleBorder(
-                        borderRadius: ZplayRadius.smAll,
-                        side: tokens.hairline,
+                        borderRadius: BorderRadius.circular(
+                          ZplayLookRadius.panel,
+                        ),
                       ),
                       onSelected: (val) =>
                           _onExtraOptionSelected(extra.name, val),
@@ -890,7 +879,9 @@ class _DiscoverPageState extends State<DiscoverPage> {
                         decoration: BoxDecoration(
                           color:
                               AppThemeService.currentPalette.value.primaryColor,
-                          borderRadius: ZplayRadius.lgAll,
+                          borderRadius: BorderRadius.circular(
+                            ZplayLookRadius.chip,
+                          ),
                         ),
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
@@ -927,7 +918,9 @@ class _DiscoverPageState extends State<DiscoverPage> {
                               : ZplaySpacing.s12,
                         ),
                         shape: const RoundedRectangleBorder(
-                          borderRadius: ZplayRadius.lgAll,
+                          borderRadius: BorderRadius.all(
+                            Radius.circular(ZplayLookRadius.control),
+                          ),
                         ),
                       ),
                       icon: const Icon(Icons.edit_rounded, size: 16),
@@ -958,8 +951,7 @@ class _DiscoverPageState extends State<DiscoverPage> {
       builder: (ctx) => AlertDialog(
         backgroundColor: tokens.surfaceOverlay,
         shape: RoundedRectangleBorder(
-          borderRadius: ZplayRadius.mdAll,
-          side: tokens.hairline,
+          borderRadius: BorderRadius.circular(ZplayLookRadius.panel),
         ),
         title: Text(
           'Enter $extraName',
@@ -974,8 +966,10 @@ class _DiscoverPageState extends State<DiscoverPage> {
             decoration: InputDecoration(
               hintText: 'Type $extraName here...',
               hintStyle: ZplayType.body.toStyle(color: tokens.textDisabled),
-              enabledBorder: UnderlineInputBorder(
-                borderSide: tokens.hairlineStrong,
+              filled: true,
+              fillColor: tokens.fill,
+              enabledBorder: const UnderlineInputBorder(
+                borderSide: BorderSide.none,
               ),
               focusedBorder: UnderlineInputBorder(
                 borderSide: BorderSide(
@@ -1003,7 +997,9 @@ class _DiscoverPageState extends State<DiscoverPage> {
                   AppThemeService.currentPalette.value.primaryColor,
               foregroundColor: tokens.onAccent,
               shape: const RoundedRectangleBorder(
-                borderRadius: ZplayRadius.smAll,
+                borderRadius: BorderRadius.all(
+                  Radius.circular(ZplayLookRadius.control),
+                ),
               ),
             ),
             onPressed: () {
@@ -1207,8 +1203,7 @@ class _DiscoverPageState extends State<DiscoverPage> {
       color: tokens.surface,
       constraints: const BoxConstraints(maxHeight: 360),
       shape: RoundedRectangleBorder(
-        borderRadius: ZplayRadius.smAll,
-        side: tokens.hairline,
+        borderRadius: BorderRadius.circular(ZplayLookRadius.panel),
       ),
       position: RelativeRect.fromRect(
         Rect.fromPoints(
@@ -1576,7 +1571,7 @@ class _DiscoverPageState extends State<DiscoverPage> {
                       child: Container(
                         width: 1,
                         height: 24,
-                        color: tokens.borderStrong,
+                        color: tokens.fill,
                       ),
                     ),
                   ),
@@ -1837,12 +1832,11 @@ class _DiscoverPageState extends State<DiscoverPage> {
 /// indicator on any of the three. So it is one widget, with the prototype's
 /// rules:
 ///
-///   * **Pill.** [ZplayRadius.fullAll] - the shape the mock's own switcher pills
-///     and the shell's top bar both use.
-///   * **Muted at rest, and borderless.** [ZplayTokens.borderDefault] as a fill
-///     and no `Border` at all: nothing to reserve, so nothing shifts when the
-///     state changes, and no box around a chip that is not doing anything.
-///   * **Accent only where it means something.** [CardFocusRing] (2 dp, accent,
+///   * **Chip.** [ZplayLookRadius.chip] - the shared chip radius.
+///   * **Muted at rest, and borderless.** [ZplayTokens.fill] as a fill and no
+///     `Border` at all: nothing to reserve, so nothing shifts when the state
+///     changes, and no box around a chip that is not doing anything.
+///   * **Accent only where it means something.** the focus ring (2 dp, accent,
 ///     painted over the pill so no layout moves) is the focus ring, and the
 ///     required-extra edge is the one accent the mock spends on a chip's own
 ///     body (`.discover-chip-required`). The blurred accent shadow is gone: a
@@ -1901,74 +1895,70 @@ class _DiscoverPill extends StatelessWidget {
 
     return FocusableCard(
       onTap: () => onActivate(context),
-      builder: (context, state) => CardFocusRing(
-        focused: state.focused,
-        radius: ZplayRadius.fullAll,
-        child: AnimatedContainer(
-          duration: ZplayMotion.fast,
-          curve: ZplayMotion.standard,
-          height: height,
-          // Only when the height is imposed. With a null height the pill has to
-          // shrink-wrap its label, and an `Align` with no factors would expand
-          // it to the row's full cross axis instead - which is a fine target and
-          // the wrong chip for a pointer row.
-          alignment: height == null ? null : Alignment.center,
-          padding: const EdgeInsets.symmetric(
-            horizontal: ZplaySpacing.s12,
-            vertical: ZplaySpacing.s8,
-          ),
-          decoration: BoxDecoration(
-            color: selected
-                ? Colors.white.withValues(alpha: ZplayOpacity.overlayHover)
-                : (attention
-                      ? tokens.warning.withValues(
-                          alpha: ZplayOpacity.overlayHover,
-                        )
-                      : tokens.borderDefault),
-            borderRadius: ZplayRadius.fullAll,
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (required) ...[
-                Container(
-                  width: 3,
-                  height: 14,
-                  decoration: BoxDecoration(
-                    color: tokens.accent,
-                    borderRadius: ZplayRadius.xsAll,
-                  ),
+      builder: (context, state) => AnimatedContainer(
+        duration: ZplayMotion.fast,
+        curve: ZplayMotion.standard,
+        height: height,
+        // Only when the height is imposed. With a null height the pill has to
+        // shrink-wrap its label, and an `Align` with no factors would expand
+        // it to the row's full cross axis instead - which is a fine target and
+        // the wrong chip for a pointer row.
+        alignment: height == null ? null : Alignment.center,
+        padding: const EdgeInsets.symmetric(
+          horizontal: ZplaySpacing.s12,
+          vertical: ZplaySpacing.s8,
+        ),
+        decoration: BoxDecoration(
+          color: selected
+              ? tokens.fillStrong
+              : (attention
+                    ? tokens.warning.withValues(
+                        alpha: ZplayOpacity.overlayHover,
+                      )
+                    : tokens.fill),
+          borderRadius: BorderRadius.circular(ZplayLookRadius.chip),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (required) ...[
+              Container(
+                width: 3,
+                height: 14,
+                decoration: BoxDecoration(
+                  color: tokens.accent,
+                  borderRadius: BorderRadius.circular(ZplayLookRadius.tag),
                 ),
-                const SizedBox(width: ZplaySpacing.s8),
-              ],
-              Text(label, style: ZplayType.label.toStyle(color: labelColor)),
-              if (badge != null) ...[
-                const SizedBox(width: ZplaySpacing.s8),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 5,
-                    vertical: 1,
-                  ),
-                  decoration: BoxDecoration(
-                    color: selected
-                        ? tokens.borderStrong
-                        : tokens.warning.withValues(alpha: 0.25),
-                    borderRadius: ZplayRadius.smAll,
-                  ),
-                  child: Text(
-                    badge!,
-                    style: ZplayType.caption.toStyle(
-                      color: selected ? tokens.textPrimary : tokens.warning,
-                    ),
-                  ),
-                ),
-              ],
-              if (trailing != null) ...[
-                const SizedBox(width: ZplaySpacing.s4),
-                Icon(trailing, size: 18, color: labelColor),
-              ],
+              ),
+              const SizedBox(width: ZplaySpacing.s8),
             ],
-          ),
+            Text(label, style: ZplayType.label.toStyle(color: labelColor)),
+            if (badge != null) ...[
+              const SizedBox(width: ZplaySpacing.s8),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 5,
+                  vertical: 1,
+                ),
+                decoration: BoxDecoration(
+                  color: selected
+                      ? tokens.fillStrong
+                      : tokens.warning.withValues(alpha: 0.25),
+                  borderRadius: BorderRadius.circular(ZplayLookRadius.tag),
+                ),
+                child: Text(
+                  badge!,
+                  style: ZplayType.caption.toStyle(
+                    color: selected ? tokens.textPrimary : tokens.warning,
+                  ),
+                ),
+              ),
+            ],
+            if (trailing != null) ...[
+              const SizedBox(width: ZplaySpacing.s4),
+              Icon(trailing, size: 18, color: labelColor),
+            ],
+          ],
         ),
       ),
     );

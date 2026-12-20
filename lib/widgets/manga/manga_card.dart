@@ -86,7 +86,6 @@ class MangaCard extends StatelessWidget {
 
     final showYear = MangaSettings.showMangaYear.value;
     final showBadge = MangaSettings.showContentTypeBadge.value;
-    final ambientGlow = MangaSettings.ambientCardGlow.value;
 
     final genreText = manga.tags.isNotEmpty
         ? manga.tags.first
@@ -117,9 +116,10 @@ class MangaCard extends StatelessWidget {
       onTap: openDetails,
       child: FocusableCard(
         onTap: openDetails,
+        focusRadius: ZplayRadius.card,
         // The lift, the zoom and the poster's own hover treatment answer the
         // pointer, never focus - `MovieCard`/`CardArtwork` is the reference and it
-        // does exactly this. On a television the `CardFocusRing` drawn over the
+        // does exactly this. On a television the focus ring drawn over the
         // poster is the one mark that says where the remote is; a card that also
         // swelled, lifted and lit its own accent border on focus was wearing three
         // indicators for one state.
@@ -136,72 +136,40 @@ class MangaCard extends StatelessWidget {
               children: [
                 // ── Poster ──────────────────────────────────────────────
                 Expanded(
-                  child: CardFocusRing(
-                    focused: state.focused,
-                    radius: ZplayRadius.cardAll,
-                    child: CardPosterFrame(
-                      imageUrl: manga.coverNormal.isNotEmpty
-                          ? manga.coverNormal
-                          : manga.coverSmall,
-                      hovered: state.hovered,
-                      // Pointer only: on a television the ring drawn over the
-                      // poster is the one mark that says where the remote is,
-                      // and this card never brightened its shadow for focus.
-                      highlighted: state.hovered,
-                      focused: state.focused,
-                      // The ambient glow is the user's setting; without it a
-                      // hovered card keeps the plain drop the others have.
-                      accentBloomAlpha: state.hovered && ambientGlow
-                          ? 0.30
-                          : null,
-                      // Content type badge (top-left), faded in on hover.
-                      topLeft: showBadge
-                          ? AnimatedOpacity(
-                              opacity: state.hovered ? 1.0 : 0.0,
-                              duration: const Duration(milliseconds: 170),
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: ZplaySpacing.s8,
-                                  vertical: ZplaySpacing.s4,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: tokens.accent.withValues(alpha: 0.88),
-                                  borderRadius: ZplayRadius.smAll,
-                                  boxShadow: [
-                                    BoxShadow(
-                                      color: Colors.black.withValues(
-                                        alpha: 0.40,
-                                      ),
-                                      blurRadius: 8,
-                                    ),
-                                  ],
-                                ),
-                                child: Text(
-                                  (manga.type.isNotEmpty ? manga.type : 'MANGA')
-                                      .toUpperCase(),
-                                  style: ZplayType.overline.toStyle(
-                                    color: tokens.textPrimary,
-                                  ),
+                  child: CardPosterFrame(
+                    imageUrl: manga.coverNormal.isNotEmpty
+                        ? manga.coverNormal
+                        : manga.coverSmall,
+                    // Pointer only: on a television the ring drawn over the
+                    // poster is the one mark that says where the remote is.
+                    highlighted: state.hovered,
+                    // Content type badge (top-left), faded in on hover.
+                    topLeft: showBadge
+                        ? AnimatedOpacity(
+                            opacity: state.hovered ? 1.0 : 0.0,
+                            duration: const Duration(milliseconds: 170),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: ZplaySpacing.s8,
+                                vertical: ZplaySpacing.s4,
+                              ),
+                              decoration: BoxDecoration(
+                                color: tokens.accent.withValues(alpha: 0.88),
+                                borderRadius: BorderRadius.circular(
+                                  ZplayLookRadius.tag,
                                 ),
                               ),
-                            )
-                          : null,
-                      // Border glow on hover, over the badges and under the
-                      // play disc, exactly where this card always drew it.
-                      border: AnimatedContainer(
-                        duration: const Duration(milliseconds: 170),
-                        decoration: BoxDecoration(
-                          borderRadius: ZplayRadius.cardAll,
-                          border: Border.all(
-                            color: state.hovered
-                                ? tokens.accent
-                                : tokens.borderDefault,
-                            width: state.hovered ? 1.4 : 1,
-                          ),
-                        ),
-                      ),
-                      playDisc: CardPlayDisc(visible: state.hovered),
-                    ),
+                              child: Text(
+                                (manga.type.isNotEmpty ? manga.type : 'MANGA')
+                                    .toUpperCase(),
+                                style: ZplayType.overline.toStyle(
+                                  color: tokens.textPrimary,
+                                ),
+                              ),
+                            ),
+                          )
+                        : null,
+                    playDisc: CardPlayDisc(visible: state.hovered),
                   ),
                 ),
 

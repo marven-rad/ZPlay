@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' show PointerDeviceKind;
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/foundation.dart';
@@ -8,8 +9,10 @@ import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 
 import '../../models/movie/movie.dart';
 import '../../models/movie/movie_detail.dart';
+import '../../models/my_list/my_list_item.dart';
 import '../../pages/details/details_page.dart';
 import '../../pages/home/home_chrome_metrics.dart';
+import '../../pages/player/watch_screen.dart';
 import '../../services/hero/hero_art_quality.dart';
 import '../../services/hero/hero_media_resolver.dart';
 import '../../services/home/home_page_settings.dart';
@@ -19,6 +22,8 @@ import '../../services/metadata/art_quality.dart';
 import '../../services/metadata/metadata_service.dart';
 import '../../services/metadata/metahub_art.dart';
 import '../../services/metadata/trailer_resolver.dart';
+import '../../services/playback/quick_play_settings.dart';
+import '../../services/my_list/my_list_service.dart';
 import '../../services/storage/app_image_cache.dart';
 import '../../services/theme/app_theme_service.dart';
 import '../../services/theme/design_tokens.dart';
@@ -32,6 +37,7 @@ import '../common/trailer_modal.dart';
 import '../common/trailer_mute_button.dart';
 import '../movie/movie_card.dart';
 import '../movie/trailer_preview.dart';
+import 'hero_stage.dart';
 
 /// The hero's wide artwork as the ordered candidate list the slide works
 /// through, or an empty list when there is no usable image at all.
@@ -156,6 +162,12 @@ class HeroArtwork extends StatefulWidget {
   /// for the band, so the carousel drops it rather than show it soft.
   final VoidCallback? onRejected;
 
+  /// Called once when the chain is exhausted and nothing was measured too
+  /// small: every candidate failed to load, or hung past its time budget. The
+  /// slide has no usable art at all, so the carousel drops it (or, if it is the
+  /// only slide, shows a fallback instead of a black band).
+  final VoidCallback? onUnavailable;
+
   /// Reads a candidate's real pixel size before it may paint. Defaults to
   /// [HeroArtQuality.probe] over [cacheManager]; tests script it.
   final HeroArtProbe probe;
@@ -165,6 +177,7 @@ class HeroArtwork extends StatefulWidget {
     required this.candidates,
     this.onActiveUrlChanged,
     this.onRejected,
+    this.onUnavailable,
     BaseCacheManager? cacheManager,
     HeroArtProbe? probe,
   }) : cacheManager = cacheManager ?? AppImageCache.manager,
@@ -196,6 +209,23 @@ class _HeroArtworkState extends State<HeroArtwork> {
   /// Candidates that loaded but measured below [HeroArtQuality]'s bar.
   final Set<String> _tooSmall = {};
   bool _rejectionReported = false;
+  bool _unavailableReported = false;
+
+  /// Time budgets of the probes in flight, cancelled on dispose.
+  final Set<Timer> _timers = {};
+
+  /// Candidates whose full-size probe timed out while their mid-size twin was
+  /// already on screen: the band keeps the twin rather than going blank.
+  final Set<String> _stalled = {};
+
+  @override
+  void dispose() {
+    for (final t in _timers.toList()) {
+      t.cancel();
+    }
+    _timers.clear();
+    super.dispose();
+  }
 
   /// The last value reported through [HeroArtwork.onActiveUrlChanged], so the
   /// callback is a change report rather than one call per rebuild.
@@ -206,10 +236,20 @@ class _HeroArtworkState extends State<HeroArtwork> {
   /// when every one has - the terminal state, which renders nothing and tells
   /// the carousel this slide has no art worth showing.
   String? get _active {
+    String? first;
     for (final url in widget.candidates) {
-      if (!_failed.contains(url)) return url;
+      if (_failed.contains(url)) continue;
+      first ??= url;
+      // The carousel measured this title's art before admitting it: start on
+      // the candidate that passed instead of waiting out a hung one ahead of
+      // it in the list.
+      final preview = ArtQuality.heroPreview(url);
+      if (HeroArtQuality.known(url) == true ||
+          (preview != null && HeroArtQuality.known(preview) == true)) {
+        return url;
+      }
     }
-    return null;
+    return first;
   }
 
   @override
@@ -255,15 +295,67 @@ class _HeroArtworkState extends State<HeroArtwork> {
     _report();
   }
 
+  /// Mid-size stand-ins ([ArtQuality.heroPreview]) measured sharp, and the
+  /// ones whose probe is still in flight. A stand-in never fails the chain:
+  /// it only lets the band paint before the full-size still has downloaded.
+  final Set<String> _previewSharp = {};
+  final Set<String> _previewProbing = {};
+
+  void _probePreview(String url) {
+    if (_previewSharp.contains(url) || !_previewProbing.add(url)) return;
+    HeroArtQuality.bounded(
+      url,
+      () => widget.probe(url),
+      HeroArtQuality.previewTimeout,
+      _timers,
+    ).then(
+      (size) {
+        if (!mounted || !HeroArtQuality.isSharp(size)) return;
+        setState(() => _previewSharp.add(url));
+      },
+      onError: (Object _) {},
+    );
+  }
+
+  Widget _paint(String url, {Widget? placeholder}) => CachedNetworkImage(
+    imageUrl: url,
+    cacheManager: widget.cacheManager,
+    memCacheWidth: HeroArtwork.cacheWidthFor(context),
+    fit: BoxFit.cover,
+    alignment: Alignment.topCenter,
+    filterQuality: FilterQuality.medium,
+    fadeInDuration: const Duration(milliseconds: 300),
+    // Nothing behind the scrim but the page background, so a failed decode
+    // leaves a clean band rather than a grey rectangle.
+    placeholder: (_, __) => placeholder ?? const SizedBox.shrink(),
+    errorWidget: (_, __, ___) {
+      _onLoadFailed(url);
+      return placeholder ?? const SizedBox.shrink();
+    },
+  );
+
   /// Reads [url]'s real size and either clears it to paint or fails it.
   void _probe(String url) {
     if (!_probing.add(url)) return;
-    widget
-        .probe(url)
+    HeroArtQuality.bounded(
+          url,
+          () => widget.probe(url),
+          HeroArtQuality.fullTimeout,
+          _timers,
+        )
         .then(
           (size) {
             _probing.remove(url);
             if (!mounted) return;
+            if (size == null) {
+              // Timed out or failed. A mid-size twin that is already painting
+              // stays on screen; otherwise the chain moves on.
+              final preview = ArtQuality.heroPreview(url);
+              if (preview != null && _previewSharp.contains(preview)) {
+                setState(() => _stalled.add(url));
+                return;
+              }
+            }
             if (HeroArtQuality.isSharp(size)) {
               setState(() => _sharp.add(url));
               _report();
@@ -292,6 +384,12 @@ class _HeroArtworkState extends State<HeroArtwork> {
       if (active == null && _tooSmall.isNotEmpty && !_rejectionReported) {
         _rejectionReported = true;
         widget.onRejected?.call();
+      } else if (active == null &&
+          _tooSmall.isEmpty &&
+          widget.candidates.isNotEmpty &&
+          !_unavailableReported) {
+        _unavailableReported = true;
+        widget.onUnavailable?.call();
       }
       if (active != null && !_sharp.contains(active)) return;
       if (_hasReported && active == _lastReported) return;
@@ -309,33 +407,29 @@ class _HeroArtworkState extends State<HeroArtwork> {
       // background, so the band stays clean rather than a grey rectangle.
       return const SizedBox.shrink();
     }
+    // A full-size still is 1.5-2.6 MB and queues behind every rail poster, so
+    // its sharp mid-size twin (a fifth of the bytes) paints while it loads.
+    final preview = ArtQuality.heroPreview(active);
+    final stand = preview != null && _previewSharp.contains(preview)
+        ? _paint(preview)
+        : null;
     if (!_sharp.contains(active)) {
-      // Not measured yet. Nothing paints until the source is known to be big
-      // enough for the band - a soft still flashing in and being replaced is
-      // the defect this gate exists to stop.
+      // Not measured yet. Nothing unmeasured paints - a soft still flashing in
+      // and being replaced is the defect this gate exists to stop - but a
+      // stand-in that itself passed the gate may.
+      if (_stalled.contains(active) && stand != null) return stand;
       _probe(active);
-      return const SizedBox.shrink();
+      if (preview != null) _probePreview(preview);
+      return stand ?? const SizedBox.shrink();
     }
     // Top-anchored, so a 16:9 still cropped to the band keeps faces (upper
     // third) rather than cutting them.
-    return CachedNetworkImage(
-      imageUrl: active,
-      cacheManager: widget.cacheManager,
-      memCacheWidth: HeroArtwork.cacheWidthFor(context),
-      fit: BoxFit.cover,
-      alignment: Alignment.topCenter,
-      filterQuality: FilterQuality.medium,
-      fadeInDuration: const Duration(milliseconds: 300),
-      // Nothing behind the scrim but the page background, so a failed decode
-      // leaves a clean band rather than a grey rectangle.
-      placeholder: (_, __) => const SizedBox.shrink(),
-      errorWidget: (_, __, ___) {
-        _onLoadFailed(active);
-        return const SizedBox.shrink();
-      },
-    );
+    return _paint(active, placeholder: stand);
   }
 }
+
+/// What [_HeroBannerState._qualifies] learned about a slide's art.
+enum _ArtVerdict { sharp, tooSmall, unreachable }
 
 class HeroBanner extends StatefulWidget {
   final List<Movie> movies;
@@ -355,7 +449,7 @@ class HeroBanner extends StatefulWidget {
   /// `_HeroBackdropBand`), and it has to be the *current* slide's art or the
   /// band quietly disagrees with the title that was just on screen. The
   /// carousel is the only thing that knows which slide that is and when it
-  /// changes - the page cannot ask the `PageView`, and re-deriving it from
+  /// changes - the page cannot ask the stage, and re-deriving it from
   /// `widget.movies` would miss both the enrichment and the detail fetch.
   final ValueChanged<String?>? onBackdropChanged;
 
@@ -364,70 +458,184 @@ class HeroBanner extends StatefulWidget {
   /// is 43% of it and a usable row of posters at the same time.
   final bool compact;
 
+  /// VyseTV's framed hero: the artwork sits in a soft rounded frame with the
+  /// page showing around it. Spotlight grows the band to the whole window, the
+  /// frame opens until the artwork fills the window, and the text block glides
+  /// to the centre. Layout only - the page owns when it is on. Ignored on a
+  /// phone and a television, which keep their own heroes (see
+  /// [HeroSlide.spotlight]).
+  final bool spotlight;
+
+  /// Lets a title with no artwork at all into the carousel. Off in the app,
+  /// where such a title is never shown; on in widget tests whose fixtures
+  /// carry no art so that no image request leaves the test.
+  @visibleForTesting
+  static bool debugAdmitArtless = false;
+
+  /// Replaces the image precache in tests, which have no image host.
+  @visibleForTesting
+  final Future<void> Function(String url, int width)? precacheOverride;
+
   const HeroBanner({
     super.key,
     required this.movies,
     this.onHeightChanged,
     this.onBackdropChanged,
     this.compact = false,
+    this.spotlight = false,
+    this.precacheOverride,
   });
+
+  /// Moves the hero mounted under [key] [delta] slides, clamped at the ends
+  /// like the swipe. For the page's spotlight keys. False when it could not
+  /// move (an end slide, or no hero), so the key can fall through.
+  static bool step(GlobalKey key, int delta) {
+    final state = key.currentState;
+    if (state is! _HeroBannerState) return false;
+    final target = state._index + delta;
+    if (target < 0 || target >= state._totalSlideCount) return false;
+    state._select(target);
+    return true;
+  }
+
+  /// Puts focus on the staged slide's Play of the hero under [key].
+  static void focusPlay(GlobalKey key) {
+    final state = key.currentState;
+    if (state is! _HeroBannerState) return;
+    if (state._playFocus.context != null) state._playFocus.requestFocus();
+  }
+
+  /// The frame's distance from the edges of the hero band.
+  ///
+  /// The page's top chrome/inset is already reserved by HomePage's ListView
+  /// padding before the hero band, so the frame's own top inset inside the band
+  /// is 14 (6 on a phone) - the picture sits top chrome + 14 from the window
+  /// top. The left clears the overlaid rail by rail inset + 10; a television
+  /// has a rail inset of 0 because the shell reserves the rail column for TV.
+  // VyseTV (GPL-3.0, Ayman): HeroCarousel.frame, adapted to ZPlay's shell.
+  static EdgeInsets frame(BuildContext context) {
+    final phone = FormFactorService.of(context) == FormFactor.compact;
+    return EdgeInsets.fromLTRB(
+      phone ? 12 : AppShellScope.railInsetOf(context) + 10,
+      phone ? 6 : 14,
+      phone ? 12 : 22,
+      phone ? 16 : 20,
+    );
+  }
+
+  /// The frame's corner radius: 30 on a phone, 24 on a television, otherwise
+  /// the sheet step. Zero while the spotlight fill is open (see
+  /// [_HeroBannerState.build]).
+  // VyseTV (GPL-3.0, Ayman): HeroCarousel.corner.
+  static double corner(BuildContext context) =>
+      switch (FormFactorService.of(context)) {
+        FormFactor.compact => 30,
+        FormFactor.television => 24,
+        _ => ZplayLookRadius.sheet,
+      };
 
   @override
   State<HeroBanner> createState() => _HeroBannerState();
 }
 
 class _HeroBannerState extends State<HeroBanner> {
-  final PageController _pageController = PageController();
   final Map<String, MovieDetail?> _detailsCache = {};
+
+  /// The id of the slide the pointer is over, or null. A notifier rather than
+  /// a build argument because the slide fading out keeps the widget it was
+  /// built with: read from here, it stops being "hovered" the moment it stops
+  /// being current, so only the incoming slide can start a trailer.
+  final ValueNotifier<String?> _hoveredSlideId = ValueNotifier(null);
+
+  /// The slide on stage, as a ticket the slide's builder compares against the
+  /// one it was built with. The outgoing slide keeps its old ticket for the
+  /// length of the fade, so it reads as not staged: it takes no focus and no
+  /// pointer, and hands the Play node to the incoming slide. A ticket rather
+  /// than the bare id so a slide re-selected mid-fade (A, B, A) does not leave
+  /// two copies of it both staged.
+  final ValueNotifier<({String id, int serial})?> _stagedId = ValueNotifier(
+    null,
+  );
+  int _stageSerial = 0;
+
+  /// The staged slide's Play. One node handed from slide to slide, so focus on
+  /// Play moves with it across a fade or a cut instead of unmounting with the
+  /// outgoing slide.
+  final FocusNode _playFocus = FocusNode(debugLabel: 'hero-play');
+
+  /// Bumped to cut the stage over with no fade: a slide dropped for soft art
+  /// while it is on screen must not linger through a cross-fade.
+  int _stageEpoch = 0;
 
   /// The artwork URL each slide is actually painting (null = every candidate
   /// failed), keyed by movie id. Written by the slides themselves through
   /// `_onArtworkChanged`; read by [_currentBackdrop].
   final Map<String, String?> _artworkByMovie = {};
 
-  /// The slides, with hero media resolved.
+  /// The slides: only titles whose wide art has already loaded and measured
+  /// sharp ([_admitted]), in catalog order, at most [_maxSlides].
   ///
-  /// A catalog response carries a backdrop and a trailer key on some titles and
-  /// not on others, so the hero asks [HeroMediaResolver] to fill what is
-  /// missing. Six slides, not a whole page of rails: the tail past the first
-  /// dozen is work no one ever sees, and on a 2 GB television every extra
-  /// lookup is a socket and a decode competing with the rows underneath.
-  ///
-  /// Only titles whose artwork can fill the band sharply are kept: see
-  /// [_reject] and [_qualify].
+  /// A title is never put on screen first and checked later - that is what
+  /// showed a band of imageless slides while their art was still downloading
+  /// (or never would). Until the first title qualifies the band is empty at its
+  /// full height; a title whose art does not answer within
+  /// [HeroArtQuality.admitTimeout] simply never joins the rotation. Only when
+  /// every title has answered and none qualified does one slide come up with
+  /// the poster-on-surface fallback, so an offline Home still has a hero.
   List<Movie> _slides = const [];
 
-  /// Every resolved title, before the resolution gate filters it into
+  /// Every resolved title, before the admission gate filters it into
   /// [_slides].
   List<Movie> _resolved = const [];
+
+  /// Titles whose art loaded and passed [HeroArtQuality] in time.
+  final Set<String> _admitted = {};
 
   /// Titles whose only artwork is too small for the band ([HeroArtQuality]).
   final Set<String> _rejected = {};
 
-  /// Bumped whenever the slide list is replaced, so a qualification pass for
-  /// an old list cannot reject titles from a new one.
+  /// Whether a qualification pass has answered for every title, so an empty
+  /// [_admitted] means "nothing qualified" rather than "still checking".
+  bool _qualifyDone = false;
+
+  /// Bumped whenever a qualification pass starts, so a pass for an old list
+  /// stops admitting titles into a new one.
   int _qualifyGeneration = 0;
 
   /// The most slides the carousel shows. The page hands over a few more than
-  /// this so titles dropped for soft art can be replaced.
+  /// this so titles dropped for missing or soft art can be replaced.
   static const int _maxSlides = 6;
+
+  /// Titles measured at once. Each probe is the mid-size still (a few hundred
+  /// KB), so three in flight fills the carousel fast without starving the
+  /// rails' posters on a television.
+  static const int _qualifyConcurrency = 3;
 
   void _setSlides(List<Movie> all) {
     _resolved = all;
-    _slides = all
-        .where((m) => !_rejected.contains(m.id))
+    final admitted = all
+        .where((m) => _admitted.contains(m.id) && !_rejected.contains(m.id))
         .take(_maxSlides)
         .toList();
+    if (admitted.isNotEmpty || !_qualifyDone) {
+      _slides = admitted;
+      return;
+    }
+    // Every title answered and none had art in time: one slide with the
+    // poster fallback rather than no hero at all. A title measured too small
+    // is still never shown.
+    _slides = all.where((m) => !_rejected.contains(m.id)).take(1).toList();
+    _artFailed.addAll(_slides.map((m) => m.id));
   }
 
-  /// Drops [movieId] from the carousel: its artwork exists but none of it is
-  /// sharp enough for the band.
-  ///
-  /// The slide on screen stays on screen when it is not the one dropped; when
-  /// it is, the carousel shows whatever moved into its place.
-  void _reject(String movieId) {
-    if (!mounted || !_rejected.add(movieId)) return;
+  /// Rebuilds [_slides] from [_resolved], keeping the slide on screen when it
+  /// is still in the list; when it is not, the carousel cuts to whatever took
+  /// its place.
+  void _refreshSlides() {
+    if (!mounted) return;
     final currentId = _index < _slides.length ? _slides[_index].id : null;
+    final before = _slides.map((m) => m.id).toList();
+    _keepFocusAcrossChange();
     setState(() {
       _setSlides(_resolved);
       final kept = currentId == null
@@ -436,77 +644,181 @@ class _HeroBannerState extends State<HeroBanner> {
       _index = kept >= 0
           ? kept
           : (_slides.isEmpty ? 0 : _index.clamp(0, _slides.length - 1));
+      if (kept < 0) _stageEpoch++;
     });
+    _syncHover();
+    _syncStage();
+    if (listEquals(before, _slides.map((m) => m.id).toList())) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      if (_pageController.hasClients &&
-          _pageController.page?.round() != _index) {
-        _pageController.jumpToPage(_index);
-      }
       if (_index < _slides.length) _fetchDetail(_slides[_index]);
       _reportBackdrop();
-      _startTimer();
+      // Only when the rotation is not already running: restarting it on every
+      // admission would keep resetting the countdown while slides trickle in.
+      if (!(_timer?.isActive ?? false)) _startTimer();
+      _warmNext();
     });
   }
 
-  /// Measures every title's wide artwork ahead of its turn and drops the ones
-  /// with nothing sharp, so a soft slide never comes up in the rotation.
-  ///
-  /// In list order, two titles at a time, and only until the carousel is full:
-  /// titles past the sixth accepted one are never shown and not worth the
-  /// download. A title whose art could not be fetched at all (offline, dead
-  /// host) is kept - it shows text over the plain band, which is not blurry -
-  /// so only a measured too-small still drops a slide.
+  /// Drops [movieId] from the carousel: its artwork exists but none of it is
+  /// sharp enough for the band.
+  void _reject(String movieId) {
+    if (!mounted || !_rejected.add(movieId)) return;
+    _admitted.remove(movieId);
+    _refreshSlides();
+  }
+
+  /// Measures titles' wide artwork and admits each one to the carousel the
+  /// moment its art has loaded sharp, [_qualifyConcurrency] at a time, until
+  /// the carousel is full.
   Future<void> _qualify(List<Movie> movies) async {
     final generation = ++_qualifyGeneration;
-    var accepted = 0;
-    for (var start = 0; start < movies.length; start += 2) {
-      if (!mounted || generation != _qualifyGeneration) return;
-      if (accepted >= _maxSlides) return;
-      final batch = movies.skip(start).take(2).toList();
-      final verdicts = await Future.wait(batch.map(_qualifies));
-      if (!mounted || generation != _qualifyGeneration) return;
-      for (var i = 0; i < batch.length; i++) {
-        if (verdicts[i]) {
-          accepted++;
-        } else {
-          _reject(batch[i].id);
+    final queue = movies
+        .where((m) => !_admitted.contains(m.id) && !_rejected.contains(m.id))
+        .toList();
+    var next = 0;
+    bool stale() => !mounted || generation != _qualifyGeneration;
+    int admittedHere() =>
+        movies.where((m) => _admitted.contains(m.id)).length;
+
+    Future<void> worker() async {
+      while (next < queue.length) {
+        if (stale() || admittedHere() >= _maxSlides) return;
+        final movie = queue[next++];
+        final verdict = await _qualifies(movie);
+        if (stale()) return;
+        switch (verdict) {
+          case _ArtVerdict.sharp:
+            _unreachable.remove(movie.id);
+            // A title that was on screen as the poster fallback gave up on its
+            // art for good; remount the stage so it paints the art that has
+            // now loaded instead of staying on the fallback.
+            if (_artFailed.remove(movie.id)) _stageEpoch++;
+            if (_admitted.add(movie.id)) _refreshSlides();
+          case _ArtVerdict.tooSmall:
+            _rejected.add(movie.id);
+          case _ArtVerdict.unreachable:
+            _unreachable.add(movie.id);
         }
       }
     }
+
+    await Future.wait(List.generate(_qualifyConcurrency, (_) => worker()));
+    if (stale()) return;
+    _qualifyDone = true;
+    _refreshSlides();
+    if (_unreachable.isNotEmpty) {
+      _retryTimer ??= Timer(_retryDelay, _retryUnreachable);
+    }
   }
 
-  /// False only when [movie] has artwork and every piece of it measured too
-  /// small for the band.
-  Future<bool> _qualifies(Movie movie) async {
+  /// Titles whose art could not be fetched in time: kept out of the rotation
+  /// and re-qualified after [_retryDelay].
+  final Set<String> _unreachable = {};
+
+  /// Slides on screen with no usable art and no other slide to hand over to:
+  /// they show the poster-on-surface fallback instead of a black band.
+  final Set<String> _artFailed = {};
+  final Set<Timer> _timers = {};
+  Timer? _retryTimer;
+
+  /// First retry after a minute, then doubling up to 8 minutes: a dead host
+  /// is not worth re-measuring every minute for the whole session.
+  Duration get _retryDelay =>
+      Duration(seconds: 60 << math.min(_retryRounds, 3));
+  int _retryRounds = 0;
+
+  /// A slide on screen whose art failed or hung after it was admitted: out of
+  /// the rotation (or, as the only slide, onto the fallback), retried later.
+  void _dropUnreachable(String movieId) {
+    if (!mounted || _rejected.contains(movieId)) return;
+    _admitted.remove(movieId);
+    _unreachable.add(movieId);
+    _refreshSlides();
+    _retryTimer ??= Timer(_retryDelay, _retryUnreachable);
+  }
+
+  void _retryUnreachable() {
+    _retryTimer = null;
+    if (!mounted || _unreachable.isEmpty) return;
+    _retryRounds++;
+    _unreachable.clear();
+    unawaited(_qualify(_resolved));
+  }
+
+  /// Whether [movie]'s art loads sharp within [HeroArtQuality.admitTimeout].
+  ///
+  /// Every candidate is tried at once and the first sharp one wins, so one
+  /// hung host cannot eat the title's whole budget. Each candidate measures
+  /// its mid-size twin first - it is what the slide paints first, at a fifth
+  /// of the bytes - and only falls back to the full still when there is no
+  /// twin or the twin is not sharp.
+  Future<_ArtVerdict> _qualifies(Movie movie) {
     final candidates = heroWideArtworkCandidates(
       _detailsCache[movie.id]?.background,
       movie.backdrop,
       movie.id,
     );
-    var tooSmall = false;
-    for (final url in candidates) {
-      try {
-        final size = await HeroArtQuality.probe(url);
-        if (HeroArtQuality.isSharp(size)) return true;
-        if (size != null) tooSmall = true;
-      } catch (_) {}
+    if (candidates.isEmpty) {
+      return Future.value(
+        HeroBanner.debugAdmitArtless
+            ? _ArtVerdict.sharp
+            : _ArtVerdict.unreachable,
+      );
     }
-    return !tooSmall;
+
+    const limit = HeroArtQuality.admitTimeout;
+    final done = Completer<_ArtVerdict>();
+    var pending = candidates.length;
+    var tooSmall = false;
+    late final Timer timer;
+
+    void settle(_ArtVerdict verdict) {
+      if (done.isCompleted) return;
+      timer.cancel();
+      _timers.remove(timer);
+      done.complete(verdict);
+    }
+
+    timer = Timer(limit, () {
+      _timers.remove(timer);
+      settle(tooSmall ? _ArtVerdict.tooSmall : _ArtVerdict.unreachable);
+    });
+    _timers.add(timer);
+
+    Future<Size?> measure(String url) =>
+        HeroArtQuality.bounded(url, () => HeroArtQuality.probe(url), limit, _timers);
+
+    for (final url in candidates) {
+      () async {
+        final preview = ArtQuality.heroPreview(url);
+        Size? size;
+        if (preview != null) {
+          size = await measure(preview);
+          if (!HeroArtQuality.isSharp(size) && !done.isCompleted) {
+            size = await measure(url);
+          }
+        } else {
+          size = await measure(url);
+        }
+        if (HeroArtQuality.isSharp(size)) return settle(_ArtVerdict.sharp);
+        if (size != null) tooSmall = true;
+        if (--pending == 0) {
+          settle(tooSmall ? _ArtVerdict.tooSmall : _ArtVerdict.unreachable);
+        }
+      }();
+    }
+    return done.future;
   }
 
   /// The exact list [_slides] was resolved from, so an unchanged rebuild does
   /// not re-run the resolver and hand the carousel a new list identity.
   List<Movie>? _enrichedFrom;
+  int _enrichGeneration = 0;
 
   Timer? _timer;
   int _index = 0;
   bool _isHovering = false;
-
-  /// Whether a pointer is dragging the hero between slides right now. Written
-  /// only by [_onHeroScroll], which is also where the rotation stands aside for
-  /// it; not painted, so it needs no `setState`.
-  bool _isDragging = false;
 
   /// Whether focus sits anywhere inside the carousel. Written by
   /// [_onFocusChanged] and read by [_rotationHeld]: while it does, the rotation
@@ -543,13 +855,15 @@ class _HeroBannerState extends State<HeroBanner> {
   /// regroup directional traversal and a wrapper would add a node the remote
   /// could land on. The page already listens to `FocusManager` for
   /// `_revealFocused`; this is the carousel's own half of the same signal.
+  bool _focusInHero() {
+    final nodeContext = FocusManager.instance.primaryFocus?.context;
+    return nodeContext != null &&
+        nodeContext.findAncestorWidgetOfExactType<HeroBanner>() != null;
+  }
+
   void _onFocusChanged() {
     if (!mounted) return;
-    final node = FocusManager.instance.primaryFocus;
-    final nodeContext = node?.context;
-    final inside =
-        nodeContext != null &&
-        nodeContext.findAncestorWidgetOfExactType<HeroBanner>() != null;
+    final inside = _focusInHero();
     if (inside == _isFocused) return;
     // Repainted, not merely remembered: the slide's action row stands down while
     // focus is elsewhere on the page (see [HeroSlide.actionsYielded]), and this
@@ -572,10 +886,15 @@ class _HeroBannerState extends State<HeroBanner> {
     FocusManager.instance.addListener(_onFocusChanged);
 
     _setSlides(List<Movie>.of(widget.movies));
+    _syncStage();
     if (widget.movies.isNotEmpty) {
       _fetchDetail(widget.movies.first);
       if (widget.movies.length > 1) _fetchDetail(widget.movies[1]);
     }
+    // The catalog's own art is measured at once rather than after enrichment,
+    // which waits on TMDb: the first slide should not wait on a lookup it may
+    // not need. Enrichment re-runs the pass for whatever is still missing.
+    unawaited(_qualify(List<Movie>.of(widget.movies)));
     _enrich();
   }
 
@@ -601,10 +920,28 @@ class _HeroBannerState extends State<HeroBanner> {
   Future<void> _enrich() async {
     if (identical(_enrichedFrom, widget.movies)) return;
     _enrichedFrom = widget.movies;
+    final generation = ++_enrichGeneration;
     final resolved = await HeroMediaResolver.enrich(widget.movies);
-    if (!mounted) return;
-    if (!identical(resolved, _resolved)) setState(() => _setSlides(resolved));
-    unawaited(_qualify(resolved));
+    // A newer list arrived while this one was resolving: its own enrichment
+    // owns the carousel now, and this result would flash the old titles back.
+    if (!mounted || generation != _enrichGeneration) return;
+    if (!identical(resolved, _resolved)) {
+      _keepFocusAcrossChange();
+      setState(() {
+        _setSlides(resolved);
+        if (_index >= _slides.length) {
+          _index = _slides.isEmpty ? 0 : _slides.length - 1;
+        }
+      });
+      _syncHover();
+      _syncStage();
+    }
+    unawaited(
+      _qualify(resolved).then((_) {
+        if (mounted) _warmNext();
+      }),
+    );
+    _warmNext();
     // The resolver is what fills in a catalog's missing backdrop, so the
     // current slide's art may only exist from here.
     _reportBackdrop();
@@ -631,6 +968,10 @@ class _HeroBannerState extends State<HeroBanner> {
     );
     for (final url in candidates) {
       if (HeroArtQuality.known(url) == true) return url;
+      final preview = ArtQuality.heroPreview(url);
+      if (preview != null && HeroArtQuality.known(preview) == true) {
+        return preview;
+      }
     }
     return null;
   }
@@ -642,6 +983,7 @@ class _HeroBannerState extends State<HeroBanner> {
   void _onArtworkChanged(String movieId, String? url) {
     if (!mounted) return;
     _artworkByMovie[movieId] = url;
+    if (url != null && _artFailed.remove(movieId)) setState(() {});
     if (_index < _slides.length && _slides[_index].id == movieId) {
       _reportBackdrop();
     }
@@ -698,6 +1040,7 @@ class _HeroBannerState extends State<HeroBanner> {
   @override
   void didUpdateWidget(covariant HeroBanner oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.spotlight != widget.spotlight) _spotlightFlipped = true;
     if (!_sameSlides(oldWidget.movies, widget.movies)) {
       _index = 0;
       _detailsCache.clear();
@@ -709,10 +1052,17 @@ class _HeroBannerState extends State<HeroBanner> {
       // whatever it was first handed - or nothing at all, since
       // `_totalSlideCount` counts `_slides` and a stale empty list renders an
       // empty band.
-      _rejected.clear();
-      _qualifyGeneration++;
+      // [_admitted] and [_rejected] are kept: they are verdicts about a
+      // title's art, and a title that comes back in the new list (a tab flip,
+      // a reload) shows at once instead of being measured again.
+      _unreachable.clear();
+      _artFailed.clear();
+      _qualifyDone = false;
+      _keepFocusAcrossChange();
       _setSlides(List<Movie>.of(widget.movies));
+      _syncStage();
       if (widget.movies.isNotEmpty) _fetchDetail(widget.movies.first);
+      unawaited(_qualify(List<Movie>.of(widget.movies)));
       _enrich();
       _startTimer();
       // A new list resets the carousel to slide 0, and the page's band has to
@@ -725,15 +1075,7 @@ class _HeroBannerState extends State<HeroBanner> {
       // callback.
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
-        // The page jump is deferred alongside the report rather than run
-        // inline, for the reason spelled out above: `jumpToPage` dispatches
-        // `onPageChanged` synchronously, that path reports the backdrop upward,
-        // and the report is the parent's `setState`. `didUpdateWidget` runs
-        // while the parent is building, so jumping inline raised
-        // "setState() or markNeedsBuild() called during build" whenever the
-        // list genuinely changed while the hero was off its first slide -
-        // switching the Home filter tab on slide 2 is the everyday route there.
-        if (_pageController.hasClients) _pageController.jumpToPage(0);
+        _syncHover();
         _reportBackdrop();
       });
     }
@@ -745,7 +1087,13 @@ class _HeroBannerState extends State<HeroBanner> {
     AppThemeService.currentPalette.removeListener(_onSettingsChanged);
     FocusManager.instance.removeListener(_onFocusChanged);
     _timer?.cancel();
-    _pageController.dispose();
+    _retryTimer?.cancel();
+    for (final t in _timers.toList()) {
+      t.cancel();
+    }
+    _hoveredSlideId.dispose();
+    _stagedId.dispose();
+    _playFocus.dispose();
     super.dispose();
   }
 
@@ -763,66 +1111,141 @@ class _HeroBannerState extends State<HeroBanner> {
       seconds: HomePageSettings.heroRotateSeconds.value,
     );
     _timer = Timer.periodic(interval, (_) {
-      if (!mounted || !_pageController.hasClients) return;
-      if (_rotationHeld) return;
-      final next = (_index + 1) % _totalSlideCount;
-      _pageController.animateToPage(
-        next,
-        // One slow crossfade. The 700 ms emphasized slide this replaces read
-        // as movement; `base` + easeOutCubic is a dissolve between stills.
-        duration: ZplayMotion.base,
-        curve: ZplayMotion.standard,
-      );
+      if (!mounted || _rotationHeld || _totalSlideCount < 2) return;
+      // The rotation wraps; a swipe clamps (see [_onDragEnd]).
+      _select((_index + 1) % _totalSlideCount);
     });
   }
 
   void _pauseTimer() => _timer?.cancel();
 
-  /// Holds the rotation off while a pointer drags the hero, and hands the
-  /// countdown back when the drag is over.
-  ///
-  /// The timer already waits for a hand or a remote on the hero - hover for a
-  /// pointer, traversal focus for a remote - but a finger on a touch screen is
-  /// neither, and a tick there is destructive rather than distracting:
-  /// `PageController.animateToPage` ends the drag activity, so the slide runs
-  /// off and the finger is left pulling at a carousel that has left without it.
-  /// A drag is therefore the third reason to wait, and the end of the hero's
-  /// own scroll is when the countdown comes back - which for a swipe is after
-  /// the page it landed on has reported itself through [_onPageChanged].
-  ///
-  /// `dragDetails` is what keeps those apart: the timer's own `animateToPage`
-  /// and a tap on a dash both start a scroll here, and neither is a hand on the
-  /// hero. Only a gesture that is dragging counts, and only that same gesture
-  /// restarts the countdown.
-  bool _onHeroScroll(ScrollNotification notification) {
-    if (notification is ScrollStartNotification) {
-      // No `!_isDragging` guard: a drag that starts while the flag is still set
-      // - a previous drag whose ending notification never arrived, because its
-      // page view was torn down mid-gesture - must still stop the rotation.
-      // `_pauseTimer` is a cancel, so repeating it costs nothing.
-      if (notification.dragDetails != null) {
-        _isDragging = true;
-        _pauseTimer();
-      }
-    } else if (notification is ScrollEndNotification && _isDragging) {
-      _isDragging = false;
-      _startTimer();
-    }
-    return false;
+  /// A finger on the hero holds the rotation off until it lifts: a tick under
+  /// a dragging finger changes the slide out from under the gesture. Neither
+  /// hover nor focus covers a touch, so the drag is its own reason to wait.
+  void _onDragStart(DragStartDetails _) {
+    _dragDx = 0;
+    _pauseTimer();
   }
 
-  void _goTo(int index) {
-    if (!_pageController.hasClients) return;
-    if (_reducedMotion) {
-      _pageController.jumpToPage(index);
-      _reportBackdrop();
-      return;
+  /// How far the current horizontal drag has travelled, in dp, signed.
+  double _dragDx = 0;
+
+  void _onDragUpdate(DragUpdateDetails details) =>
+      _dragDx += details.primaryDelta ?? details.delta.dx;
+
+  /// VyseTV's swipe: a fling past 200 dp/s, or a drag of any speed across more
+  /// than a quarter of the band, moves one slide - left is next, right is
+  /// previous - clamped at the ends rather than wrapped. A fast swipe goes the
+  /// way it was flung; a slow one the way it travelled.
+  void _onDragEnd(DragEndDetails details) {
+    final velocity = details.primaryVelocity ?? 0;
+    final bandWidth = context.size?.width ?? MediaQuery.sizeOf(context).width;
+    final fast = velocity.abs() > 200;
+    if (fast || _dragDx.abs() > bandWidth * 0.25) {
+      final toNext = fast ? velocity < 0 : _dragDx < 0;
+      final target = toNext ? _index + 1 : _index - 1;
+      if (target >= 0 && target < _totalSlideCount) _select(target);
     }
-    _pageController.animateToPage(
-      index,
-      duration: ZplayMotion.base,
-      curve: ZplayMotion.standard,
+    _dragDx = 0;
+    _startTimer();
+  }
+
+  /// Makes [index] the slide on stage: prefetches its detail and the next
+  /// one's, and reports its backdrop. The stage cross-fades on the key change,
+  /// or cuts under reduced motion (see [ZplayMotion.heroFadeFor]).
+  void _select(int index) {
+    if (_slides.isEmpty) return;
+    final next = index.clamp(0, _slides.length - 1);
+    _keepFocusAcrossChange();
+    setState(() => _index = next);
+    _syncHover();
+    _syncStage();
+    _fetchDetail(_slides[next]);
+    _fetchDetail(_slides[(next + 1) % _slides.length]);
+    _warmNext();
+    // After the `setState` above, so it reports the slide that is now showing.
+    _reportBackdrop();
+  }
+
+  /// URLs already handed to the precache, so a slide is warmed once.
+  final Set<String> _warmed = {};
+
+  /// Decodes the next slide's art ahead of its turn, so the cross-fade lands
+  /// on a painted image rather than a bare band. Only a still already measured
+  /// sharp is warmed (the slide would skip any other), at the width the slide
+  /// itself decodes. Best-effort: failures are swallowed.
+  Future<void> _warmNext() async {
+    if (_slides.length < 2 || !mounted) return;
+    final next = _slides[(_index + 1) % _slides.length];
+    final candidates = heroWideArtworkCandidates(
+      _detailsCache[next.id]?.background,
+      next.backdrop,
+      next.id,
     );
+    String? url;
+    for (final candidate in candidates) {
+      if (HeroArtQuality.known(candidate) == true) {
+        url = candidate;
+        break;
+      }
+      final preview = ArtQuality.heroPreview(candidate);
+      if (preview != null && HeroArtQuality.known(preview) == true) {
+        // Qualified on its stand-in: warm that, and start the full still's
+        // download now so the slide upgrades as soon as it is on screen.
+        url = preview;
+        unawaited(
+          HeroArtQuality.probe(candidate).catchError((Object _) => null),
+        );
+        break;
+      }
+    }
+    if (url == null || !_warmed.add(url)) return;
+    final width = HeroArtwork.cacheWidthFor(context);
+    try {
+      final override = widget.precacheOverride;
+      if (override != null) {
+        await override(url, width);
+      } else {
+        await precacheImage(
+          ResizeImage(
+            CachedNetworkImageProvider(url, cacheManager: AppImageCache.manager),
+            width: width,
+          ),
+          context,
+        );
+      }
+    } catch (_) {}
+  }
+
+  /// Issues a new stage ticket when the slide on stage changed, so the
+  /// outgoing slide's builder stands it down (see [_stagedId]).
+  void _syncStage() {
+    final id = _index < _slides.length ? _slides[_index].id : null;
+    if (id == null) {
+      _stagedId.value = null;
+    } else if (_stagedId.value?.id != id) {
+      _stagedId.value = (id: id, serial: ++_stageSerial);
+    }
+  }
+
+  /// When focus is in the hero as the slide on stage changes, makes sure it
+  /// ends on the staged slide's Play. Focus already on Play travels with
+  /// [_playFocus]; focus on any other control of the outgoing slide is
+  /// dropped by its [ExcludeFocus] (or by the cut) and is put back on Play
+  /// after the frame. Focus outside the hero is left where it is.
+  void _keepFocusAcrossChange() {
+    if (!_focusInHero()) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _playFocus.hasPrimaryFocus) return;
+      if (_playFocus.context != null) _playFocus.requestFocus();
+    });
+  }
+
+  /// Hands the hover to the slide on stage and to no other.
+  void _syncHover() {
+    _hoveredSlideId.value = _isHovering && _index < _slides.length
+        ? _slides[_index].id
+        : null;
   }
 
   Future<void> _fetchDetail(Movie movie) async {
@@ -833,7 +1256,7 @@ class _HeroBannerState extends State<HeroBanner> {
         baseUrl: movie.addonBaseUrl,
         type: movie.type,
         imdbId: movie.id,
-      );
+      ).timeout(_detailTimeout);
       if (mounted) {
         setState(() => _detailsCache[movie.id] = detail);
         // A detail landing upgrades `movie.backdrop` to `detail.background`, so
@@ -845,22 +1268,13 @@ class _HeroBannerState extends State<HeroBanner> {
         }
       }
     } catch (_) {
-      // Not critical — falls back to basic Movie data / title text.
+      // Not critical — falls back to basic Movie data / title text. Forgotten
+      // so the next time the slide comes up the lookup is tried again.
+      if (_detailsCache[movie.id] == null) _detailsCache.remove(movie.id);
     }
   }
 
-  void _onPageChanged(int index) {
-    setState(() => _index = index);
-    if (index < _slides.length) {
-      _fetchDetail(_slides[index]);
-    }
-    final nextSlide = (index + 1) % _totalSlideCount;
-    if (nextSlide < _slides.length) {
-      _fetchDetail(_slides[nextSlide]);
-    }
-    // After the `setState` above, so it reports the slide that is now showing.
-    _reportBackdrop();
-  }
+  static const Duration _detailTimeout = Duration(seconds: 12);
 
   /// Vertical space below the hero that the first content rail needs in order to
   /// read as a rail rather than as a suggestion to scroll.
@@ -898,6 +1312,23 @@ class _HeroBannerState extends State<HeroBanner> {
   /// this is the floor for the content that stays.
   static const double _heroContentMinimum = 234;
 
+  /// What a pointer band always leaves of the window below it: the first
+  /// rail's section header and a sliver of its posters.
+  static const double _railPeekMinimum = 48;
+
+  /// [HeroBanner.spotlight] where it applies: tablet and desktop windows.
+  bool get _spotlight =>
+      widget.spotlight &&
+      !widget.compact &&
+      switch (FormFactorService.of(context)) {
+        FormFactor.medium || FormFactor.expanded => true,
+        _ => false,
+      };
+
+  /// Set when the spotlight flag flips, so the next build morphs the band's
+  /// height; every other height change (a window resize) lands at once.
+  bool _spotlightFlipped = false;
+
   /// Height of a compact band, for a screen too short to spend 43% of itself on
   /// a hero.
   ///
@@ -924,6 +1355,11 @@ class _HeroBannerState extends State<HeroBanner> {
   /// the result, and the floors were never checked against the space they were
   /// dividing. A hero may be small, but it may not be the only thing on screen.
   double _heroHeight(double screenWidth, double screenHeight) {
+    // Spotlight takes the whole window below the page's top inset: the art
+    // already bleeds up under that inset, so band plus inset is the window.
+    if (_spotlight) {
+      return math.max(_heroContentMinimum, screenHeight - homeTopInsetFor(context));
+    }
     final style = HomePageSettings.heroStyle.value;
     // The band sits below the app bar and the filter tabs, so "the whole
     // screen" is not available to it - which is what this comment claimed while
@@ -1004,9 +1440,12 @@ class _HeroBannerState extends State<HeroBanner> {
       _ => false,
     };
     if (pointer && screenHeight >= 600) {
-      const railPeek = 120.0;
-      final tall = screenHeight - chromeAbove - railPeek;
-      return tall.clamp(contentMinimum, screenHeight * 0.86);
+      // VyseTV's band: 86% of the window, so the first rail's header peeks
+      // below it. Capped so at least [_railPeekMinimum] of that header is
+      // left whatever the chrome above costs.
+      final band = (screenHeight * 0.86).clamp(500.0, 1200.0);
+      final cap = screenHeight - chromeAbove - _railPeekMinimum;
+      return math.max(contentMinimum, math.min(band, cap));
     }
 
     // Capped at 78% of the window: a desktop hero is a canvas, not the page,
@@ -1019,6 +1458,86 @@ class _HeroBannerState extends State<HeroBanner> {
       return pick(0.62, 520.0).clamp(0.0, desktopCap);
     }
     return pick(0.70, 620.0).clamp(0.0, desktopCap);
+  }
+
+  /// The slide on screen, cross-fading in place when it changes.
+  ///
+  /// Only the current slide is built - plus the outgoing one for the length of
+  /// the fade - so there is one [HeroArtwork] and one trailer gate at a time.
+  Widget _buildStage(double screenWidth, double heroHeight, EdgeInsets frame) {
+    final movie = _slides[_index];
+    // The ticket this slide was staged with. The outgoing slide keeps its
+    // widget - and so this value - for the whole fade, and stands down once
+    // [_stagedId] has moved on. Same wrapper types either way, so nothing
+    // remounts when a slide stops being current.
+    final ticket = _stagedId.value;
+    final stage = HeroSlideStage(
+      key: ValueKey(_stageEpoch),
+      slideKey: movie.id,
+      child: ValueListenableBuilder<({String id, int serial})?>(
+        valueListenable: _stagedId,
+        builder: (context, stagedId, _) {
+          final staged = stagedId == ticket;
+          return ExcludeFocus(
+            excluding: !staged,
+            child: IgnorePointer(
+              ignoring: !staged,
+              child: ValueListenableBuilder<String?>(
+                valueListenable: _hoveredSlideId,
+                builder: (context, hoveredId, _) => HeroSlide(
+                  movie: movie,
+                  playFocusNode: staged ? _playFocus : null,
+                  detail: _detailsCache[movie.id],
+                  screenWidth: screenWidth,
+                  bandHeight: heroHeight,
+                  frame: frame,
+                  spotlight: _spotlight,
+                  // A television has no pointer, so focus is the whole of
+                  // "where the user is": while it is outside the hero the
+                  // action row yields to whatever has it. Off a television
+                  // the row always stays - a mouse user never focuses the
+                  // rail, and a hero with no actions reads as broken.
+                  actionsYielded:
+                      FormFactorService.hasRemoteInput && !_isFocused,
+                  hovered: staged && hoveredId == movie.id,
+                  // Keyed by id, so the outgoing slide's late report lands on
+                  // its own entry and only repaints the band if it is current
+                  // again.
+                  onArtworkChanged: (url) => _onArtworkChanged(movie.id, url),
+                  onArtworkRejected: () => _reject(movie.id),
+                  onArtworkUnavailable: () => _dropUnreachable(movie.id),
+                  artworkFailed: _artFailed.contains(movie.id),
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+    // No drag handler at all where there is a remote: with no pointer, a drag
+    // over the band is how a user tries to scroll the page, and reading it as
+    // a slide change left them unable to scroll back up. The dashes and the
+    // timer are the route between slides there.
+    //
+    // Everywhere else a horizontal swipe changes slide. Only the horizontal
+    // axis is claimed, so the page's `ListView` still gets the vertical drag;
+    // a mouse is not handed the drag either (the `PageView` this replaces
+    // excluded it too), so a desktop keeps its wheel.
+    if (FormFactorService.hasRemoteInput) return stage;
+    return GestureDetector(
+      supportedDevices: const {
+        PointerDeviceKind.touch,
+        PointerDeviceKind.stylus,
+        PointerDeviceKind.invertedStylus,
+        PointerDeviceKind.trackpad,
+        PointerDeviceKind.unknown,
+      },
+      onHorizontalDragStart: _onDragStart,
+      onHorizontalDragUpdate: _onDragUpdate,
+      onHorizontalDragEnd: _onDragEnd,
+      onHorizontalDragCancel: _startTimer,
+      child: stage,
+    );
   }
 
   @override
@@ -1038,6 +1557,18 @@ class _HeroBannerState extends State<HeroBanner> {
         : _heroHeight(screenWidth, screenHeight);
     final tokens = context.tokens;
     final totalSlides = _totalSlideCount;
+    final formFactor = FormFactorService.of(context);
+    // The framed picture: the page's ambient shows around it (nothing paints in
+    // the frame). The spotlight fill opens the frame to zero so the artwork
+    // runs to the window edges and up under the shell chrome.
+    final frame = _spotlight ? EdgeInsets.zero : HeroBanner.frame(context);
+    final cornerValue = _spotlight ? 0.0 : HeroBanner.corner(context);
+    // A running morph keeps its own duration, so clearing the flag after this
+    // build does not cut it short.
+    final morph = _spotlightFlipped
+        ? ZplayMotion.of(context, ZplayMotion.heroMorph)
+        : Duration.zero;
+    _spotlightFlipped = false;
     // Reported from the same number the layout uses, in both the empty and the
     // populated case. A post-frame callback rather than a call in build, because
     // the listener is the parent's `setState` and calling it during a build
@@ -1066,91 +1597,41 @@ class _HeroBannerState extends State<HeroBanner> {
     return MouseRegion(
       onEnter: (_) {
         setState(() => _isHovering = true);
+        _syncHover();
         _pauseTimer();
       },
       onExit: (_) {
         setState(() => _isHovering = false);
+        _syncHover();
         _startTimer();
       },
-      child: SizedBox(
+      child: AnimatedContainer(
+        duration: morph,
+        curve: ZplayMotion.emphasized,
         height: heroHeight,
         width: double.infinity,
-        child: Stack(
-          fit: StackFit.expand,
-          // Unclipped, because the slide's artwork runs *above* the band: the
-          // backdrop bleeds up under the page's top chrome instead of starting
-          // hard at the band's top edge. The bar there is transparent at rest
-          // (see `_GlassAppBar`), and so is the shell's nav above it, so the
-          // bleed is visible art with its own top scrim, not overflow to hide.
-          // Nothing else paints outside the band.
-          clipBehavior: Clip.none,
-          children: [
-            NotificationListener<ScrollNotification>(
-              onNotification: _onHeroScroll,
-              child: PageView.builder(
-                controller: _pageController,
-                itemCount: totalSlides,
-                onPageChanged: _onPageChanged,
-                // Same reason as the stack above: the slides' art bleeds up
-                // under the chrome, out of the viewport's own box.
-                clipBehavior: Clip.none,
-                // A `PageView` claims the horizontal drag. On a television that
-                // is fatal rather than awkward: there is no pointer, so a drag
-                // over the band is the only way a user can try to scroll the
-                // page, and it was read here as a page change - the user scrolls
-                // down, the page moves, and the hero can never be scrolled back
-                // to. A remote-driven form factor therefore keeps the carousel
-                // pinned exactly as it was: the dashes are the way between
-                // slides, the rotation timer is the motion, and a drag there was
-                // a trap rather than a route.
-                //
-                // That reasoning is television-only, and applying it to every
-                // device removed the one gesture a phone user expects of the
-                // biggest slider on its first screen: a finger swipe across the
-                // band moved nothing at all. So the pin follows the input
-                // device, not the app.
-                //
-                // Everywhere without remote input this is the `PageView`
-                // default - null, which the widget itself resolves to its own
-                // `PageScrollPhysics` - so a swipe is an ordinary carousel
-                // swipe that lands on the next slide, with the slide change and
-                // the dashes to show for it.
-                //
-                // Neither of the neighbouring gestures changes: these physics
-                // only ever accept the horizontal axis, so the page's own
-                // `ListView` still gets the vertical drag, and a mouse is not
-                // handed a drag either, because the default `dragDevices`
-                // exclude it and a desktop keeps its wheel.
-                physics: FormFactorService.hasRemoteInput
-                    ? const NeverScrollableScrollPhysics()
-                    : null,
-                itemBuilder: (context, i) {
-                  final movie = _slides[i];
-                  final detail = _detailsCache[movie.id];
-                  return HeroSlide(
-                    movie: movie,
-                    detail: detail,
-                    screenWidth: screenWidth,
-                    bandHeight: heroHeight,
-                    // A television has no pointer, so focus is the whole of
-                    // "where the user is": while it is outside the hero the
-                    // action row yields to whatever has it. Off a television the
-                    // row always stays - a mouse user never focuses the rail,
-                    // and a hero with no actions reads as broken.
-                    actionsYielded:
-                        FormFactorService.hasRemoteInput && !_isFocused,
-                    // Only the slide on screen gets the hover. A pointer over
-                    // the neighbouring slide's off-screen half must not start
-                    // a video nobody is looking at, and the band is a
-                    // `PageView`, so the slides beside this one are built
-                    // and laid out right here.
-                    hovered: _isHovering && i == _index,
-                    onArtworkChanged: (url) => _onArtworkChanged(movie.id, url),
-                    onArtworkRejected: () => _reject(movie.id),
-                  );
-                },
-              ),
-            ),
+        padding: frame,
+        child: TweenAnimationBuilder<double>(
+          tween: Tween(end: cornerValue),
+          duration: ZplayMotion.of(context, ZplayMotion.heroMorph),
+          curve: ZplayMotion.emphasized,
+          builder: (context, r, child) => r <= 0.01
+              ? child!
+              : ClipRRect(
+                  borderRadius: BorderRadius.circular(r),
+                  child: child,
+                ),
+          child: Stack(
+            fit: StackFit.expand,
+            // Unclipped, because the slide's artwork runs *above* the band: the
+            // backdrop bleeds up under the page's top chrome instead of starting
+            // hard at the band's top edge. The bar there is transparent at rest
+            // (see `_GlassAppBar`), and so is the shell's nav above it, so the
+            // bleed is visible art with its own top scrim, not overflow to hide.
+            // Nothing else paints outside the band.
+            clipBehavior: Clip.none,
+            children: [
+              _buildStage(screenWidth, heroHeight, frame),
 
             // Slide indicator: thin horizontal segments, bottom-right.
             //
@@ -1172,8 +1653,8 @@ class _HeroBannerState extends State<HeroBanner> {
             // `_isHovering` guard for the same reason; the indicator needs the
             // same treatment.
             //
-            // Rotation still runs on its timer, and the poster in the hero
-            // carries the artwork, so a slide is still reachable - by waiting
+            // Rotation still runs on its timer, and the artwork in the hero
+            // carries the picture, so a slide is still reachable - by waiting
             // rather than by hunting for a segment.
             if (totalSlides > 1)
               Positioned(
@@ -1198,18 +1679,15 @@ class _HeroBannerState extends State<HeroBanner> {
                   //
                   // Pointer devices keep all of it: the segments stay visible and
                   // clickable, which is what a mouse or a finger is for.
-                  canRequestFocus:
-                      FormFactorService.of(context) != FormFactor.television,
-                  skipTraversal:
-                      FormFactorService.of(context) == FormFactor.television,
-                  descendantsAreFocusable:
-                      FormFactorService.of(context) != FormFactor.television,
+                  canRequestFocus: formFactor != FormFactor.television,
+                  skipTraversal: formFactor == FormFactor.television,
+                  descendantsAreFocusable: formFactor != FormFactor.television,
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.end,
                     children: List.generate(totalSlides, (i) {
                       final active = i == _index;
                       return FocusableCard(
-                        onTap: () => _goTo(i),
+                        onTap: () => _select(i),
                         builder: (_, state) => AnimatedContainer(
                           duration: ZplayMotion.base,
                           curve: ZplayMotion.standard,
@@ -1231,34 +1709,56 @@ class _HeroBannerState extends State<HeroBanner> {
                 ),
               ),
 
-            // Arrows
+            // VyseTV's coming-up strip: the next slides' pictures at the foot
+            // of the frame. Pointer tablets and desktops only (never TV, never
+            // phone), only beside the framed picture, and only on a wide
+            // window. Not focusable: the remote browses slides in the
+            // spotlight, and the D-pad traversal must not gain stops here.
+            if ((formFactor == FormFactor.medium ||
+                    formFactor == FormFactor.expanded) &&
+                !_spotlight &&
+                totalSlides > 1 &&
+                screenWidth >= 1000)
+              Positioned(
+                right: 32,
+                bottom: 40,
+                child: _ComingUp(
+                  items: _slides,
+                  index: _index,
+                  onTap: _select,
+                ),
+              ),
+
+            // Arrows. The frame already clears the rail, so they sit 16 from
+            // the picture's edges rather than offsetting by the rail inset.
             if (totalSlides > 1 && _isHovering && screenWidth > 600) ...[
               if (_index > 0)
                 Positioned(
-                  left: 24,
+                  left: 16,
                   top: 0,
                   bottom: 0,
                   child: Center(
                     child: _CarouselArrow(
                       icon: Icons.arrow_back_ios_new_rounded,
-                      onTap: () => _goTo(_index - 1),
+                      onTap: () => _select(_index - 1),
                     ),
                   ),
                 ),
               if (_index < totalSlides - 1)
                 Positioned(
-                  right: 24,
+                  right: 16,
                   top: 0,
                   bottom: 0,
                   child: Center(
                     child: _CarouselArrow(
                       icon: Icons.arrow_forward_ios_rounded,
-                      onTap: () => _goTo(_index + 1),
+                      onTap: () => _select(_index + 1),
                     ),
                   ),
                 ),
             ],
           ],
+        ),
         ),
       ),
     );
@@ -1303,6 +1803,123 @@ class _CarouselArrow extends StatelessWidget {
   }
 }
 
+/// What comes next, as small pictures at the foot of the framed hero. One takes
+/// the frame when it is pressed.
+///
+/// Deliberately not focusable (no [FocusableCard], no [Focus], no tooltip):
+/// the slides are browsed with the spotlight on a remote, and the D-pad
+/// traversal must not gain stops here. Pointer-only.
+// VyseTV (GPL-3.0, Ayman): _ComingUp, adapted to ZPlay's art and tokens.
+class _ComingUp extends StatelessWidget {
+  const _ComingUp({
+    required this.items,
+    required this.index,
+    required this.onTap,
+  });
+
+  final List<Movie> items;
+  final int index;
+  final ValueChanged<int> onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final count = math.min(3, items.length - 1);
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (var step = 1; step <= count; step++)
+          Padding(
+            padding: const EdgeInsets.only(left: 10),
+            child: Builder(
+              builder: (context) {
+                final i = (index + step) % items.length;
+                return _ComingUpThumb(
+                  movie: items[i],
+                  onTap: () => onTap(i),
+                );
+              },
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _ComingUpThumb extends StatefulWidget {
+  const _ComingUpThumb({required this.movie, required this.onTap});
+
+  final Movie movie;
+  final VoidCallback onTap;
+
+  @override
+  State<_ComingUpThumb> createState() => _ComingUpThumbState();
+}
+
+class _ComingUpThumbState extends State<_ComingUpThumb> {
+  bool _hovered = false;
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    final raw = widget.movie.backdrop?.trim();
+    final url = (raw == null || raw.isEmpty)
+        ? null
+        : (ArtQuality.upgrade(raw, kind: ArtKind.heroBackdrop) ?? raw);
+    final duration = ZplayMotion.of(context, ZplayMotion.fast);
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    Widget surface() => ColoredBox(color: tokens.surface);
+
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() {
+        _hovered = false;
+        _pressed = false;
+      }),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTapDown: (_) => setState(() => _pressed = true),
+        onTapUp: (_) => setState(() => _pressed = false),
+        onTapCancel: () => setState(() => _pressed = false),
+        onTap: widget.onTap,
+        child: AnimatedScale(
+          scale: _pressed ? .96 : (_hovered ? 1.05 : 1),
+          duration: duration,
+          curve: ZplayMotion.emphasized,
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(ZplayLookRadius.control),
+            child: SizedBox(
+              width: 116,
+              height: 66,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  if (url == null)
+                    surface()
+                  else
+                    CachedNetworkImage(
+                      imageUrl: url,
+                      cacheManager: AppImageCache.manager,
+                      fit: BoxFit.cover,
+                      memCacheWidth: (116 * dpr).round(),
+                      placeholder: (_, _) => surface(),
+                      errorWidget: (_, _, _) => surface(),
+                    ),
+                  AnimatedContainer(
+                    duration: duration,
+                    curve: ZplayMotion.emphasized,
+                    color: Colors.black.withValues(alpha: _hovered ? 0 : .38),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Hero Slide — a single featured title within the carousel.
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1324,6 +1941,13 @@ class HeroSlide extends StatefulWidget {
   /// The slide's artwork exists but none of it is sharp enough for the band.
   final VoidCallback? onArtworkRejected;
 
+  /// The slide's art failed to load or hung; see [HeroArtwork.onUnavailable].
+  final VoidCallback? onArtworkUnavailable;
+
+  /// No usable art and no other slide to hand over to: draw a surface gradient
+  /// instead of a black band.
+  final bool artworkFailed;
+
   /// Whether the hero's action row should stand down because focus is elsewhere
   /// on the page.
   ///
@@ -1341,6 +1965,20 @@ class HeroSlide extends StatefulWidget {
   /// it is showing and to no other.
   final bool hovered;
 
+  /// The Play pill's focus node, handed in by the carousel to the slide on
+  /// stage only - see `_HeroBannerState._playFocus`.
+  final FocusNode? playFocusNode;
+
+  /// The inset of the framed picture inside the band. The slide fills what is
+  /// left, so the content geometry subtracts these edges to keep the text at
+  /// the same window x as the unframed band. Zero in the spotlight fill.
+  final EdgeInsets frame;
+
+  /// Centred layout: the block glides to bottom-centre and its lines centre.
+  /// Tablet and desktop only; a phone and a television keep the left-aligned
+  /// slide whatever this says.
+  final bool spotlight;
+
   const HeroSlide({
     super.key,
     required this.movie,
@@ -1348,9 +1986,14 @@ class HeroSlide extends StatefulWidget {
     required this.screenWidth,
     required this.bandHeight,
     required this.actionsYielded,
+    this.frame = EdgeInsets.zero,
     this.hovered = false,
     this.onArtworkChanged,
     this.onArtworkRejected,
+    this.onArtworkUnavailable,
+    this.artworkFailed = false,
+    this.playFocusNode,
+    this.spotlight = false,
   });
 
   @override
@@ -1482,6 +2125,27 @@ class _HeroSlideState extends State<HeroSlide>
     );
   }
 
+  /// Play: with quick play on, a loaded single movie goes straight to the
+  /// player, which picks the source. Anything else opens details as before.
+  void _play(BuildContext context) {
+    final detail = widget.detail;
+    final single =
+        detail != null &&
+        widget.movie.type == 'movie' &&
+        detail.type == 'movie' &&
+        !detail.isCollection;
+    if (!QuickPlaySettings.enabled.value || !single) {
+      _openDetails(context);
+      return;
+    }
+    Navigator.push(
+      context,
+      CinematicSlideRoute(
+        page: WatchScreen(detail: detail, type: detail.type, quickPlay: true),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final movie = widget.movie;
@@ -1520,14 +2184,55 @@ class _HeroSlideState extends State<HeroSlide>
     final genres = detail?.genres ?? const <String>[];
     final logo = detail?.logo;
 
-    // How far the artwork runs above the band, to the top of the page box: the
-    // backdrop bleeds up under the page's top chrome instead of starting hard
-    // at the band's top edge. Both bars over it are transparent at rest - this
-    // page's own row, and the shell's nav painted across the top of the window -
-    // so the bleed is visible art all the way to the window's top edge and not
-    // structure hidden behind an opaque bar. That is what the top scrim below is
-    // for, and the shell's bar carries its own scrim above it.
-    final bleedTop = homeTopInsetFor(context);
+    final formFactor = FormFactorService.of(context);
+    final centred =
+        widget.spotlight &&
+        !widget.artworkFailed &&
+        !isCompact &&
+        (formFactor == FormFactor.medium || formFactor == FormFactor.expanded);
+    final morph = ZplayMotion.of(context, ZplayMotion.heroMorph);
+    final blockAlign = centred ? Alignment.bottomCenter : Alignment.bottomLeft;
+    // One line of the block, gliding between the left edge and the centre.
+    Widget line(Widget child) => AnimatedAlign(
+      alignment: blockAlign,
+      duration: morph,
+      curve: ZplayMotion.emphasized,
+      child: child,
+    );
+
+    // How far the artwork runs above the band, to the top of the page box.
+    // Only the spotlight fill has art that reaches the window's top edge: its
+    // band starts below the page's top inset and the art bleeds up under the
+    // shell chrome to cover it. The framed hero does not bleed above its
+    // picture - its frame sits below the chrome and the page shows around it.
+    final bleedTop = centred ? homeTopInsetFor(context) : 0.0;
+
+    // The shell's rail is painted over this band's start edge on a pointer tablet or desktop
+    // (`AppShellScope.railInset`): the artwork and its scrims run under it to the window's edge,
+    // and the content column is kept clear of it. Added to both sides, so the centred spotlight
+    // block stays centred on the window rather than on the part of it beside the rail.
+    final railInset = AppShellScope.railInsetOf(context);
+    final baseInset = railInset + ZplaySpacing.s48;
+    // The frame already clears the rail and the window edges. Subtracting its
+    // edges from the inset keeps the text at the same window x as the unframed
+    // band when framed, and leaves it symmetric around the window in the
+    // spotlight (where the frame is zero).
+    final contentLeft = isCompact
+        ? ZplaySpacing.s20
+        : math.max(0.0, baseInset - widget.frame.left);
+    final contentRight = isCompact
+        ? ZplaySpacing.s20
+        : math.max(0.0, baseInset - widget.frame.right);
+    // The column grows into the room the band has, up to 680 dp, so Play,
+    // More Info, Trailer, Add and the sound control stay one row and the block
+    // does not jump when the sound control appears.
+    final contentWidth = math.max(
+      0.0,
+      widget.screenWidth - 2 * (ZplaySpacing.s48 + railInset),
+    );
+    final textMaxWidth = isCompact
+        ? double.infinity
+        : math.min(680.0, contentWidth);
 
     return Stack(
       fit: StackFit.expand,
@@ -1536,7 +2241,17 @@ class _HeroSlideState extends State<HeroSlide>
       clipBehavior: Clip.none,
       children: [
         // ── Background ──
-        ColoredBox(color: tokens.bg),
+        widget.artworkFailed
+            ? DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [tokens.surface, tokens.bg],
+                  ),
+                ),
+              )
+            : ColoredBox(color: tokens.bg),
         if (artwork.isNotEmpty)
           Positioned(
             left: 0,
@@ -1552,6 +2267,7 @@ class _HeroSlideState extends State<HeroSlide>
                   candidates: artwork,
                   onActiveUrlChanged: widget.onArtworkChanged,
                   onRejected: widget.onArtworkRejected,
+                  onUnavailable: widget.onArtworkUnavailable,
                 ),
                 builder: (context, child) => Transform.scale(
                   // 1.0 -> 1.06 across the slide's lifetime. The `ClipRect`
@@ -1608,75 +2324,132 @@ class _HeroSlideState extends State<HeroSlide>
           ),
         ),
 
-        // The scrims: top for the chrome, bottom into the page, left for text.
+        // The scrims: a dark foot for the words, a left fade behind left-aligned
+        // text, a top shade over the spotlight fill and a soft pool under
+        // centred text. Always black - even on a light app, the words on the
+        // artwork are white - so the framed hero dissolves into its picture
+        // rather than into a page colour.
         //
-        // Three jobs across two gradients, all drawn in `tokens.bg` so the hero
-        // dissolves into the page rather than into a second color. The bottom
-        // lands opaque because the rails scroll directly over the band's own
-        // edge. Ghost buttons carry their own scrim fills (see
-        // `PillButton.scrim`), so they never lean on these for contrast.
+        // **They cover the artwork, not the band.** In the spotlight fill the
+        // art runs `bleedTop` above the band's top so it reaches the window's
+        // edge (see above); filling from `-bleedTop` makes the ramp continuous
+        // and puts the top shade where the chrome actually is. In the framed
+        // hero `bleedTop` is zero and they cover the picture exactly.
         //
-        // **They cover the artwork, not the band.** The art runs `bleedTop`
-        // above the band's top so it reaches the window's edge (see above), and
-        // a scrim that filled only the band therefore began at full strength
-        // exactly at the band's top edge - a hard horizontal seam across the
-        // hero, with every pixel above it bare. Measured on a light still
-        // (Shrek) the seam was a step in brightness down the whole width.
-        // Filling from `-bleedTop` makes the ramp continuous, and the top
-        // scrim's dark end now lands where the chrome actually is - the
-        // window's top edge - rather than a `bleedTop` below it.
+        // Baked, not live gradients - see [BakedGradient]: a full-band
+        // gradient froze scrolling on large Linux windows.
+        // VyseTV (GPL-3.0, Ayman): _Scrims values (da788f5).
         Positioned(
           top: -bleedTop,
           left: 0,
           right: 0,
           bottom: 0,
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              // The stops below are the ones the band-only gradient used, in
-              // band coordinates. `stop` moves each into the art's full extent,
-              // so the band's own look is unchanged and the only new paint is
-              // the strip above it that used to be bare.
-              final extent = constraints.maxHeight;
-              final band = math.max(0.0, extent - bleedTop);
-              double stop(double inBand) =>
-                  extent <= 0 ? inBand : (bleedTop + band * inBand) / extent;
-              // Baked, not a live gradient shader - see [BakedGradient]:
-              // a full-band gradient froze scrolling on large Linux windows.
-              return BakedGradient(
-                axis: Axis.vertical,
-                gradient: LinearGradient(
-                  stops: [0.0, stop(0.12), stop(0.42), 1.0],
-                  colors: [
-                    tokens.bg.withValues(alpha: 0.55),
-                    tokens.bg.withValues(alpha: 0.0),
-                    tokens.bg.withValues(alpha: 0.55),
-                    // Ends where Home's backdrop band starts (0.90), so the
-                    // hero dissolves into the page without a step.
-                    tokens.bg.withValues(alpha: 0.90),
-                  ],
+          child: TweenAnimationBuilder<double>(
+            tween: Tween(end: centred ? 1.0 : 0.0),
+            duration: morph,
+            curve: ZplayMotion.emphasized,
+            builder: (context, t, _) => Stack(
+              fit: StackFit.expand,
+              children: [
+                // Dark foot for the words; stops run top -> bottom.
+                BakedGradient(
+                  axis: Axis.vertical,
+                  gradient: LinearGradient(
+                    stops: [0.0, 0.42, 1 - (0.24 + 0.04 * t), 1.0],
+                    colors: [
+                      Colors.black.withValues(alpha: 0.0),
+                      Colors.black.withValues(alpha: 0.0),
+                      Colors.black.withValues(alpha: 0.5 + 0.1 * t),
+                      Colors.black.withValues(alpha: 0.8 + 0.16 * t),
+                    ],
+                  ),
                 ),
-              );
-            },
-          ),
-        ),
-        Positioned(
-          top: -bleedTop,
-          left: 0,
-          right: 0,
-          bottom: 0,
-          child: BakedGradient(
-            axis: Axis.horizontal,
-            gradient: LinearGradient(
-              stops: const [0.0, 0.42, 0.72, 1.0],
-              colors: [
-                tokens.bg.withValues(alpha: 0.72),
-                tokens.bg.withValues(alpha: 0.38),
-                tokens.bg.withValues(alpha: 0.0),
-                tokens.bg.withValues(alpha: 0.0),
+                // Top shade so window controls and the rail logo stay readable.
+                if (t > 0)
+                  BakedGradient(
+                    axis: Axis.vertical,
+                    gradient: LinearGradient(
+                      stops: const [0.0, 0.22, 1.0],
+                      colors: [
+                        Colors.black.withValues(alpha: 0.45 * t),
+                        Colors.black.withValues(alpha: 0.0),
+                        Colors.black.withValues(alpha: 0.0),
+                      ],
+                    ),
+                  ),
+                // Left fade behind left-aligned text; fades out in spotlight.
+                if (t < 1)
+                  BakedGradient(
+                    key: const Key('hero-left-scrim'),
+                    axis: Axis.horizontal,
+                    gradient: LinearGradient(
+                      stops: const [0.0, 0.32, 0.6, 1.0],
+                      colors: [
+                        Colors.black.withValues(alpha: 0.5 * (1 - t)),
+                        Colors.black.withValues(alpha: 0.26 * (1 - t)),
+                        Colors.black.withValues(alpha: 0.0),
+                        Colors.black.withValues(alpha: 0.0),
+                      ],
+                    ),
+                  ),
+                // Bounded rather than full-band: it is a live radial shader,
+                // and full-window gradient shaders are what [BakedGradient]
+                // exists to avoid.
+                if (t > 0)
+                  Align(
+                    alignment: Alignment.bottomCenter,
+                    child: IgnorePointer(
+                      child: RepaintBoundary(
+                        child: SizedBox(
+                          key: const Key('hero-centre-pool'),
+                          width: math.min(widget.screenWidth, 1100.0),
+                          height: math.min(bandHeight * 0.75, 620.0),
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              gradient: RadialGradient(
+                                center: const Alignment(0, 0.5),
+                                radius: 0.9,
+                                colors: [
+                                  Colors.black.withValues(alpha: 0.55 * t),
+                                  Colors.black.withValues(alpha: 0.0),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
               ],
             ),
           ),
         ),
+
+        // A faint wash at the rail's edge, so its glyphs stay legible over a bright frame once the
+        // left scrim has faded out for the centred spotlight block. Only where the rail is over
+        // the band at all.
+        if (railInset > 0)
+          PositionedDirectional(
+            key: const Key('hero-rail-scrim'),
+            top: -bleedTop,
+            bottom: 0,
+            start: 0,
+            width: railInset * 1.5,
+            child: IgnorePointer(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: AlignmentDirectional.centerStart,
+                    end: AlignmentDirectional.centerEnd,
+                    colors: [
+                      Colors.black.withValues(alpha: 0.25),
+                      Colors.black.withValues(alpha: 0.0),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
 
         // ── Content overlay ──
         //
@@ -1694,8 +2467,8 @@ class _HeroSlideState extends State<HeroSlide>
         // them - a control that vanished while the user was looking at it
         // would be a control that disappeared from the traversal order.
         Positioned(
-          left: isCompact ? ZplaySpacing.s20 : ZplaySpacing.s48,
-          right: isCompact ? ZplaySpacing.s20 : ZplaySpacing.s48,
+          left: contentLeft,
+          right: contentRight,
           bottom: isCompact
               ? (heroStyle == HeroStyle.minimalist
                     ? ZplaySpacing.s16
@@ -1703,11 +2476,15 @@ class _HeroSlideState extends State<HeroSlide>
               : (heroStyle == HeroStyle.minimalist
                     ? ZplaySpacing.s24
                     : ZplaySpacing.s48),
-          child: Align(
-            alignment: Alignment.bottomLeft,
+          // The left and right insets are equal, so bottom-centre in here is
+          // the window's centre line; the glide is this alignment alone.
+          child: AnimatedAlign(
+            alignment: blockAlign,
+            duration: morph,
+            curve: ZplayMotion.emphasized,
             child: ConstrainedBox(
               constraints: BoxConstraints(
-                maxWidth: isCompact ? double.infinity : 560.0,
+                maxWidth: isCompact ? double.infinity : textMaxWidth,
               ),
               // The column dims while the trailer plays, so the picture is
               // the thing the user is looking at. The controls stay in the
@@ -1716,14 +2493,25 @@ class _HeroSlideState extends State<HeroSlide>
                 opacity: _previewUp ? 0.45 : 1.0,
                 duration: ZplayMotion.base,
                 curve: ZplayMotion.standard,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Flexible(
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(maxWidth: textMaxWidth),
+                        // Stretched, with each line gliding inside the full
+                        // width: the block keeps one width in both layouts and
+                        // only its lines move.
+                        child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     // Title / clearlogo, and the block leads with it: the logo
                     // when the detail carries one, the plain name otherwise -
                     // never both. See `_HeroTitle`.
                     _HeroTitle(
+                      centred: centred,
                       title: movie.name,
                       logoUrl: logo,
                       isCompact: isCompact || heroStyle == HeroStyle.minimalist,
@@ -1748,7 +2536,7 @@ class _HeroSlideState extends State<HeroSlide>
                     // inside a band whose height is fixed at 236 dp on a
                     // television, so a second line here pushes the title off the
                     // top of the band. See `HeroMetaLine`.
-                    HeroMetaLine(
+                    line(HeroMetaLine(
                       terms: [
                         // Three genres, and the number is the one the genre
                         // chips used to show. It is also what keeps the line one
@@ -1771,7 +2559,7 @@ class _HeroSlideState extends State<HeroSlide>
                       // star, not a word in a sentence, and reading `8.6` between
                       // two interpuncts reads as a year.
                       leadingRating: rating,
-                    ),
+                    )),
 
                     // The synopsis, two lines with a fade: the reference carries
                     // the pitch and the metadata line carries the facts. Dropped
@@ -1780,7 +2568,12 @@ class _HeroSlideState extends State<HeroSlide>
                         !shrinkTitle &&
                         (detail?.description ?? '').trim().isNotEmpty) ...[
                       const SizedBox(height: ZplaySpacing.s8),
-                      _HeroSynopsis(text: detail!.description!.trim()),
+                      line(
+                        _HeroSynopsis(
+                          text: detail!.description!.trim(),
+                          centred: centred,
+                        ),
+                      ),
                     ],
 
                     // Action buttons
@@ -1809,13 +2602,16 @@ class _HeroSlideState extends State<HeroSlide>
                     // landing on one brings it straight back. A pointer keeps them
                     // regardless - there is no ring there to say where focus is, and
                     // a hero with no actions reads as broken.
-                    AnimatedOpacity(
+                    line(AnimatedOpacity(
                       opacity: widget.actionsYielded ? 0.0 : 1.0,
                       duration: MediaQuery.disableAnimationsOf(context)
                           ? Duration.zero
                           : ZplayMotion.base,
                       curve: ZplayMotion.standard,
                       child: Wrap(
+                        alignment: centred
+                            ? WrapAlignment.center
+                            : WrapAlignment.start,
                         // Three pills on a row that is not wide enough for them
                         // overflowed, and the stripes showed on every screen because
                         // an `IndexedStack` lays out all of its children. `Wrap` puts
@@ -1852,9 +2648,10 @@ class _HeroSlideState extends State<HeroSlide>
                                   // Television only: on a pointer device the
                                   // ring on a button nobody chose is noise.
                                   autofocus: FormFactorService.hasRemoteInput,
+                                  focusNode: widget.playFocusNode,
                                   label: 'Play',
                                   icon: Icons.play_arrow_rounded,
-                                  onPressed: () => _openDetails(context),
+                                  onPressed: () => _play(context),
                                 );
                               },
                             ),
@@ -1888,6 +2685,9 @@ class _HeroSlideState extends State<HeroSlide>
                                 ),
                               ),
                             ),
+                          // Last of the actions, before the sound control: Right
+                          // from More Info (or Trailer) reaches it.
+                          _HeroPressable(child: _AddToListButton(movie: movie)),
                           // The sound control, in the row with the actions it
                           // belongs to.
                           //
@@ -1913,6 +2713,10 @@ class _HeroSlideState extends State<HeroSlide>
                               ),
                             ),
                         ],
+                      ),
+                    )),
+                  ],
+                ),
                       ),
                     ),
                   ],
@@ -1986,13 +2790,47 @@ class _TrailerButton extends StatelessWidget {
   }
 }
 
+/// Icon-only add/remove toggle for the title on My List.
+///
+/// Rebuilt from [MyListService.items], so the glyph follows the list however
+/// it changed (this button, the details page, a sync).
+class _AddToListButton extends StatelessWidget {
+  final Movie movie;
+
+  const _AddToListButton({required this.movie});
+
+  @override
+  Widget build(BuildContext context) {
+    final item = MyListItem.fromMovie(
+      id: movie.id,
+      name: movie.name,
+      poster: movie.poster,
+      year: movie.year,
+      type: movie.type,
+    );
+    return ValueListenableBuilder<List<MyListItem>>(
+      valueListenable: MyListService.items,
+      builder: (context, items, _) {
+        final inList = MyListService.isInList(item);
+        return PillButton(
+          label: inList ? 'Remove from My List' : 'Add to My List',
+          icon: inList ? Icons.check_rounded : Icons.add_rounded,
+          variant: PillVariant.secondary,
+          iconOnly: true,
+          onPressed: () => MyListService.toggle(item),
+        );
+      },
+    );
+  }
+}
+
 /// The hero's press feedback: a 0.98 scale while the pointer is down.
 ///
 /// `PillButton` deliberately keeps its own box identical in every state so
 /// focus arriving cannot shift the layout (see its doc). The press still
 /// needs an answer, so it comes from the wrapper instead: a `Listener` above
 /// the pill's own tap recognizer brackets the same gesture, and the
-/// `AnimatedScale` answers it. The `CardFocusRing` the pill draws is
+/// `AnimatedScale` answers it. The the focus ring the pill draws is
 /// untouched. No-op under reduced motion: the ring alone carries the state.
 class _HeroPressable extends StatelessWidget {
   final Widget child;
@@ -2051,8 +2889,9 @@ class _HeroPressScaleState extends State<_HeroPressScale> {
 /// there.
 class _HeroSynopsis extends StatelessWidget {
   final String text;
+  final bool centred;
 
-  const _HeroSynopsis({required this.text});
+  const _HeroSynopsis({required this.text, this.centred = false});
 
   @override
   Widget build(BuildContext context) {
@@ -2069,6 +2908,7 @@ class _HeroSynopsis extends StatelessWidget {
         text,
         maxLines: 2,
         overflow: TextOverflow.ellipsis,
+        textAlign: centred ? TextAlign.center : TextAlign.start,
         style: ZplayType.body.toStyle(color: tokens.textEmphasis),
       ),
     );
@@ -2131,7 +2971,11 @@ class _HeroTitle extends StatelessWidget {
     required this.logoUrl,
     required this.isCompact,
     this.shrink = false,
+    this.centred = false,
   });
+
+  /// Spotlight: the name glides to the centre line and centres its lines.
+  final bool centred;
 
   /// Either the title as text or the title's own logo - **never both at once.**
   ///
@@ -2156,16 +3000,23 @@ class _HeroTitle extends StatelessWidget {
       title,
       maxLines: small ? 1 : 2,
       overflow: TextOverflow.ellipsis,
+      textAlign: centred ? TextAlign.center : TextAlign.start,
       style: textStyle,
     );
 
     // The logo is a *slot*, filled or not - never both filled and not.
-    final logoSlot = _HeroLogoSlot(logoUrl: logoUrl, fallback: titleText);
+    final logoSlot = _HeroLogoSlot(
+      logoUrl: logoUrl,
+      fallback: titleText,
+      centred: centred,
+    );
 
     return ConstrainedBox(
       constraints: BoxConstraints(maxHeight: maxHeight),
-      child: Align(
-        alignment: Alignment.bottomLeft,
+      child: AnimatedAlign(
+        alignment: centred ? Alignment.bottomCenter : Alignment.bottomLeft,
+        duration: ZplayMotion.of(context, ZplayMotion.heroMorph),
+        curve: ZplayMotion.emphasized,
         child: logoUrl == null || logoUrl!.isEmpty ? titleText : logoSlot,
       ),
     );
@@ -2209,7 +3060,14 @@ class _HeroLogoSlot extends StatefulWidget {
   /// arrives.
   final Widget fallback;
 
-  const _HeroLogoSlot({required this.logoUrl, required this.fallback});
+  const _HeroLogoSlot({
+    required this.logoUrl,
+    required this.fallback,
+    this.centred = false,
+  });
+
+  /// Spotlight: the wordmark sits on the centre line of its box.
+  final bool centred;
 
   @override
   State<_HeroLogoSlot> createState() => _HeroLogoSlotState();
@@ -2265,7 +3123,9 @@ class _HeroLogoSlotState extends State<_HeroLogoSlot> {
     return Image(
       image: provider,
       fit: BoxFit.contain,
-      alignment: Alignment.bottomLeft,
+      alignment: widget.centred
+          ? Alignment.bottomCenter
+          : Alignment.bottomLeft,
       filterQuality: FilterQuality.medium,
       // The only line here that decides what is on screen. Until a frame has
       // decoded the text is the whole answer; the moment one exists the text is

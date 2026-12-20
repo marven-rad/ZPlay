@@ -1310,6 +1310,12 @@ abstract class AppLocalizations {
   /// **'{position} of {duration}'**
   String playerSeekPosition(String position, String duration);
 
+  /// Caption over the player timeline: the clock time playback will finish.
+  ///
+  /// In en, this message translates to:
+  /// **'ends {time}'**
+  String playerEndsAt(String time);
+
   /// No description provided for @a11yOpenDetails.
   ///
   /// In en, this message translates to:
@@ -1381,6 +1387,162 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Volume'**
   String get playerVolumeLabel;
+
+  /// No description provided for @playerPanelSpeed.
+  ///
+  /// In en, this message translates to:
+  /// **'Speed'**
+  String get playerPanelSpeed;
+
+  /// No description provided for @playerPanelAudio.
+  ///
+  /// In en, this message translates to:
+  /// **'Audio'**
+  String get playerPanelAudio;
+
+  /// No description provided for @playerPanelSubtitles.
+  ///
+  /// In en, this message translates to:
+  /// **'Subtitles'**
+  String get playerPanelSubtitles;
+
+  /// No description provided for @playerPanelSources.
+  ///
+  /// In en, this message translates to:
+  /// **'Sources'**
+  String get playerPanelSources;
+
+  /// No description provided for @playerPanelEpisodes.
+  ///
+  /// In en, this message translates to:
+  /// **'Episodes'**
+  String get playerPanelEpisodes;
+
+  /// No description provided for @playerPanelPicture.
+  ///
+  /// In en, this message translates to:
+  /// **'Picture'**
+  String get playerPanelPicture;
+
+  /// No description provided for @playerPanelClose.
+  ///
+  /// In en, this message translates to:
+  /// **'Close'**
+  String get playerPanelClose;
+
+  /// No description provided for @playerUpNextTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Up next'**
+  String get playerUpNextTitle;
+
+  /// No description provided for @playerUpNextEpisode.
+  ///
+  /// In en, this message translates to:
+  /// **'S{season} E{episode}'**
+  String playerUpNextEpisode(int season, int episode);
+
+  /// No description provided for @playerUpNextPlayNow.
+  ///
+  /// In en, this message translates to:
+  /// **'Play now'**
+  String get playerUpNextPlayNow;
+
+  /// No description provided for @playerUpNextCancel.
+  ///
+  /// In en, this message translates to:
+  /// **'Cancel'**
+  String get playerUpNextCancel;
+
+  /// No description provided for @playerUpNextStartingIn.
+  ///
+  /// In en, this message translates to:
+  /// **'Starting in {seconds}'**
+  String playerUpNextStartingIn(int seconds);
+
+  /// No description provided for @settingsAutoplayNext.
+  ///
+  /// In en, this message translates to:
+  /// **'Autoplay next episode'**
+  String get settingsAutoplayNext;
+
+  /// No description provided for @settingsAutoplayNextHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Start the next episode when one ends. You can cancel from the Up next card.'**
+  String get settingsAutoplayNextHint;
+
+  /// No description provided for @playerSyncToLine.
+  ///
+  /// In en, this message translates to:
+  /// **'Sync to a line'**
+  String get playerSyncToLine;
+
+  /// No description provided for @playerSyncToLineHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Pick the line you are hearing right now'**
+  String get playerSyncToLineHint;
+
+  /// No description provided for @playerSyncToLineSearch.
+  ///
+  /// In en, this message translates to:
+  /// **'Search lines'**
+  String get playerSyncToLineSearch;
+
+  /// No description provided for @playerSyncToLineNoCues.
+  ///
+  /// In en, this message translates to:
+  /// **'No lines to sync to for this subtitle.'**
+  String get playerSyncToLineNoCues;
+
+  /// No description provided for @playerSyncToLineNoMatch.
+  ///
+  /// In en, this message translates to:
+  /// **'No lines match'**
+  String get playerSyncToLineNoMatch;
+
+  /// No description provided for @playerSyncToLineDone.
+  ///
+  /// In en, this message translates to:
+  /// **'Synced to the selected line'**
+  String get playerSyncToLineDone;
+
+  /// No description provided for @playerSyncToLineUndo.
+  ///
+  /// In en, this message translates to:
+  /// **'Undo'**
+  String get playerSyncToLineUndo;
+
+  /// No description provided for @playerSyncToLineNow.
+  ///
+  /// In en, this message translates to:
+  /// **'Now'**
+  String get playerSyncToLineNow;
+
+  /// No description provided for @playerSyncNudgeEarlier.
+  ///
+  /// In en, this message translates to:
+  /// **'Earlier 0.1 s'**
+  String get playerSyncNudgeEarlier;
+
+  /// No description provided for @playerSyncNudgeLater.
+  ///
+  /// In en, this message translates to:
+  /// **'Later 0.1 s'**
+  String get playerSyncNudgeLater;
+
+  /// No description provided for @playerSyncOffset.
+  ///
+  /// In en, this message translates to:
+  /// **'Offset {seconds}'**
+  String playerSyncOffset(String seconds);
+
+  /// No description provided for @playerSyncEmptyLine.
+  ///
+  /// In en, this message translates to:
+  /// **'(no text)'**
+  String get playerSyncEmptyLine;
 }
 
 class _AppLocalizationsDelegate

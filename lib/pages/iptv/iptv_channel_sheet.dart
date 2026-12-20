@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import '../../models/iptv/iptv_models.dart';
 import '../../services/theme/design_tokens.dart';
 import '../../services/iptv/hardcoded_channels.dart';
 import '../../services/iptv/iptv_controller.dart';
+import '../../services/iptv/iptv_network.dart';
 import '../../services/iptv/iptv_storage.dart';
 import '../../services/iptv/live_health_ordering.dart';
 import '../../utils/navigation/route_transitions.dart';
@@ -43,6 +46,13 @@ class _IptvChannelSheetState extends State<IptvChannelSheet> {
   /// which is where most hits start out.
   final Map<String, AliveSnapshot?> _snapshots = {};
   final Set<String> _loadingSnapshots = {};
+
+  /// Portals whose saved verdict was re-checked in this sheet. A snapshot the
+  /// app wrote itself is fresh, so this only stops a second pass in the same
+  /// session when a probe found nothing.
+  final Set<String> _checkedPortalKeys = {};
+  bool _healthCheckRunning = false;
+  String _healthStatus = '';
 
   @override
   void initState() {
@@ -91,6 +101,85 @@ class _IptvChannelSheetState extends State<IptvChannelSheet> {
       _loadingSnapshots.removeAll(keys);
       _snapshots.addAll(loaded);
     });
+    unawaited(_refreshStaleHealth());
+  }
+
+  /// A snapshot older than [IptvAliveStore.ttl] is no evidence, so a channel's
+  /// saved feeds would all read UNCHECKED however live they still are. Re-probe
+  /// those feeds once and write fresh snapshots for their portals; the verdicts
+  /// then flow through the same health logic a portal browser's probe uses.
+  Future<void> _refreshStaleHealth() async {
+    if (!mounted || _healthCheckRunning || _ctrl.channelIsRunning) return;
+
+    final staleKeys = <String>{};
+    for (final hit in _ctrl.channelResults) {
+      final key = hit.portal.portal.key;
+      if (_checkedPortalKeys.contains(key)) continue;
+      if (!IptvAliveStore.isFresh(_snapshots[key])) staleKeys.add(key);
+    }
+    if (staleKeys.isEmpty) return;
+
+    final candidates = <ChannelHit>[
+      for (final hit in _ctrl.channelResults)
+        if (staleKeys.contains(hit.portal.portal.key)) hit,
+    ].take(80).toList();
+    if (candidates.isEmpty) return;
+
+    final byUrl = {for (final hit in candidates) hit.streamUrl: hit};
+    // The cap can leave a stale portal unprobed; it must stay unchecked rather
+    // than be saved as all-dead.
+    final probedKeys = {for (final hit in candidates) hit.portal.portal.key};
+    final aliveIds = <String, Set<String>>{};
+    setState(() {
+      _healthCheckRunning = true;
+      _healthStatus = 'Re-checking saved feeds · 0/${candidates.length}';
+    });
+
+    await IptvAliveChecker.launchCheck(
+      streams: [
+        for (final hit in candidates) MapEntry(hit.streamUrl, hit.streamUrl),
+      ],
+      isCancelled: () => !mounted,
+      onResult: (id, alive) async {
+        if (!alive || !mounted) return;
+        final hit = byUrl[id];
+        if (hit == null) return;
+        aliveIds
+            .putIfAbsent(hit.portal.portal.key, () => <String>{})
+            .add(hit.stream.streamId);
+      },
+      onProgress: (progress) async {
+        if (!mounted) return;
+        setState(() {
+          _healthStatus =
+              'Re-checking saved feeds · ${progress.checked}/${progress.total}';
+        });
+      },
+      onDone: () async {
+        final checkedAt = DateTime.now().millisecondsSinceEpoch;
+        for (final key in probedKeys) {
+          await IptvAliveStore.save(
+            key,
+            AliveSnapshot(
+              checkedAt: checkedAt,
+              aliveIds: aliveIds[key]?.toSet() ?? const <String>{},
+            ),
+          );
+        }
+        if (!mounted) return;
+        setState(() {
+          for (final key in probedKeys) {
+            _snapshots[key] = AliveSnapshot(
+              checkedAt: checkedAt,
+              aliveIds: aliveIds[key]?.toSet() ?? const <String>{},
+            );
+            _checkedPortalKeys.add(key);
+          }
+          _healthCheckRunning = false;
+          _healthStatus = '';
+        });
+      },
+    );
   }
 
   IptvHitHealth _healthOf(ChannelHit hit) => IptvHitHealth.resolve(
@@ -197,7 +286,9 @@ class _IptvChannelSheetState extends State<IptvChannelSheet> {
           // had to compete with.
           decoration: BoxDecoration(
             color: tokens.surface,
-            borderRadius: ZplayRadius.sheetTop,
+            borderRadius: const BorderRadius.vertical(
+              top: Radius.circular(ZplayLookRadius.sheet),
+            ),
           ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -213,8 +304,8 @@ class _IptvChannelSheetState extends State<IptvChannelSheet> {
                   width: 44,
                   height: 4.5,
                   decoration: BoxDecoration(
-                    color: tokens.textPrimary.withValues(alpha: ZplayOpacity.overlayHover),
-                    borderRadius: ZplayRadius.xsAll,
+                    color: tokens.fillHover,
+                    borderRadius: ZplayRadius.fullAll,
                   ),
                 ),
               ),
@@ -229,7 +320,9 @@ class _IptvChannelSheetState extends State<IptvChannelSheet> {
                       width: 52,
                       height: 52,
                       decoration: BoxDecoration(
-                        borderRadius: ZplayRadius.mdAll,
+                        borderRadius: BorderRadius.circular(
+                          ZplayLookRadius.card,
+                        ),
                         gradient: LinearGradient(
                           begin: Alignment.topLeft,
                           end: Alignment.bottomRight,
@@ -257,7 +350,9 @@ class _IptvChannelSheetState extends State<IptvChannelSheet> {
                                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                                 decoration: BoxDecoration(
                                   color: tokens.danger,
-                                  borderRadius: ZplayRadius.xsAll,
+                                  borderRadius: BorderRadius.circular(
+                                    ZplayLookRadius.tag,
+                                  ),
                                 ),
                                 child: Text(
                                   'LIVE',
@@ -285,7 +380,9 @@ class _IptvChannelSheetState extends State<IptvChannelSheet> {
                       Tooltip(
                         message: _isSelecting ? 'Cancel Selection' : 'Manage / Delete Channels',
                         child: FocusableInkWell(
-                          borderRadius: ZplayRadius.smAll,
+                          borderRadius: BorderRadius.circular(
+                            ZplayLookRadius.control,
+                          ),
                           onTap: () {
                             setState(() {
                               _isSelecting = !_isSelecting;
@@ -306,7 +403,9 @@ class _IptvChannelSheetState extends State<IptvChannelSheet> {
 
                     // Close Button
                     FocusableInkWell(
-                      borderRadius: ZplayRadius.smAll,
+                      borderRadius: BorderRadius.circular(
+                        ZplayLookRadius.control,
+                      ),
                       onTap: () => Navigator.pop(context),
                       child: SizedBox(
                         width: 44,
@@ -327,8 +426,10 @@ class _IptvChannelSheetState extends State<IptvChannelSheet> {
                     // The fill is the field's whole shape: a resting hairline
                     // drew a second box on a surface that already reads as one.
                     decoration: BoxDecoration(
-                      color: tokens.borderSubtle,
-                      borderRadius: ZplayRadius.smAll,
+                      color: tokens.fill,
+                      borderRadius: BorderRadius.circular(
+                        ZplayLookRadius.control,
+                      ),
                     ),
                     child: TextField(
                       controller: _searchController,
@@ -375,13 +476,20 @@ class _IptvChannelSheetState extends State<IptvChannelSheet> {
                   // hairline that used to sit on top of it was a second edge.
                   decoration: BoxDecoration(
                     color: tokens.accentSubtle,
-                    borderRadius: ZplayRadius.smAll,
+                    borderRadius: BorderRadius.circular(
+                      ZplayLookRadius.control,
+                    ),
                   ),
                   child: Row(
                     children: [
                       // Select All / Deselect All
                       FocusableInkWell(
-                        borderRadius: ZplayRadius.smAll,
+                        borderRadius: BorderRadius.circular(
+                          ZplayLookRadius.inside(
+                            ZplayLookRadius.control,
+                            ZplaySpacing.s8,
+                          ),
+                        ),
                         onTap: () {
                           setState(() {
                             if (allSelected) {
@@ -419,14 +527,24 @@ class _IptvChannelSheetState extends State<IptvChannelSheet> {
                       const Spacer(),
                       // Delete Selected
                       FocusableInkWell(
-                        borderRadius: ZplayRadius.smAll,
+                        borderRadius: BorderRadius.circular(
+                          ZplayLookRadius.inside(
+                            ZplayLookRadius.control,
+                            ZplaySpacing.s8,
+                          ),
+                        ),
                         enabled: _selectedUrls.isNotEmpty,
                         onTap: _selectedUrls.isEmpty ? null : _deleteSelectedStreams,
                         child: Container(
                           padding: const EdgeInsets.symmetric(horizontal: ZplaySpacing.s12, vertical: 7),
                           decoration: BoxDecoration(
-                            color: _selectedUrls.isEmpty ? tokens.borderStrong : tokens.danger,
-                            borderRadius: ZplayRadius.smAll,
+                            color: _selectedUrls.isEmpty ? tokens.fill : tokens.danger,
+                            borderRadius: BorderRadius.circular(
+                              ZplayLookRadius.inside(
+                                ZplayLookRadius.control,
+                                ZplaySpacing.s8,
+                              ),
+                            ),
                           ),
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
@@ -457,12 +575,14 @@ class _IptvChannelSheetState extends State<IptvChannelSheet> {
                 child: Container(
                   padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
                   decoration: BoxDecoration(
-                    color: tokens.textPrimary.withValues(alpha: ZplayOpacity.borderFaint),
-                    borderRadius: ZplayRadius.smAll,
+                    color: tokens.fill,
+                    borderRadius: BorderRadius.circular(
+                      ZplayLookRadius.control,
+                    ),
                   ),
                   child: Row(
                     children: [
-                      if (isScanning)
+                      if (isScanning || _healthCheckRunning)
                         SizedBox(
                           width: 14,
                           height: 14,
@@ -476,7 +596,9 @@ class _IptvChannelSheetState extends State<IptvChannelSheet> {
                       const SizedBox(width: 10),
                       Expanded(
                         child: Text(
-                          status.isNotEmpty
+                          _healthCheckRunning
+                              ? _healthStatus
+                              : status.isNotEmpty
                               ? status
                               : (_searchQuery.trim().isNotEmpty
                                   ? 'Found ${filteredResults.length} of ${results.length} feeds'
@@ -487,20 +609,14 @@ class _IptvChannelSheetState extends State<IptvChannelSheet> {
                       if (isScanning)
                         FocusableCard(
                           onTap: _ctrl.stopChannelSearch,
-                          builder: (context, state) => CardFocusRing(
-                            focused: state.focused,
-                            radius: ZplayRadius.xsAll,
-                            // Padded to a real D-pad target: the bare label was
-                            // a four-letter-wide stop.
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: ZplaySpacing.s12,
-                                vertical: ZplaySpacing.s8,
-                              ),
-                              child: Text(
-                                'Stop',
-                                style: ZplayType.caption.toStyle(color: tokens.danger),
-                              ),
+                          builder: (context, state) => Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: ZplaySpacing.s12,
+                              vertical: ZplaySpacing.s8,
+                            ),
+                            child: Text(
+                              'Stop',
+                              style: ZplayType.caption.toStyle(color: tokens.danger),
                             ),
                           ),
                         ),
@@ -559,7 +675,9 @@ class _IptvChannelSheetState extends State<IptvChannelSheet> {
                                   ),
                                   const SizedBox(height: ZplaySpacing.s8),
                                   FocusableInkWell(
-                                    borderRadius: ZplayRadius.smAll,
+                                    borderRadius: BorderRadius.circular(
+                                      ZplayLookRadius.control,
+                                    ),
                                     onTap: () {
                                       _searchController.clear();
                                       setState(() => _searchQuery = '');
@@ -604,157 +722,159 @@ class _IptvChannelSheetState extends State<IptvChannelSheet> {
                                 onTap: () => _isSelecting
                                     ? _toggleSelection(hit.streamUrl)
                                     : _playHit(hit),
-                                builder: (context, state) => CardFocusRing(
-                                  focused: state.focused,
-                                  radius: ZplayRadius.mdAll,
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: ZplaySpacing.s16,
-                                      vertical: ZplaySpacing.s12,
+                                builder: (context, state) => Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: ZplaySpacing.s16,
+                                    vertical: ZplaySpacing.s12,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    // Selected is one accent wash; favourite
+                                    // is the filled star alone. The row is a
+                                    // card on a sheet, so it carries no edge
+                                    // and no resting fill of its own.
+                                    color: isSelected
+                                        ? tokens.accentSubtle
+                                        : (state.highlighted ? tokens.fillHover : Colors.transparent),
+                                    borderRadius: BorderRadius.circular(
+                                      ZplayLookRadius.control,
                                     ),
-                                    decoration: BoxDecoration(
-                                      // Selected is one accent wash; favourite
-                                      // is the filled star alone. The row is a
-                                      // card on a sheet, so it carries no edge
-                                      // and no resting fill of its own.
-                                      color: isSelected
-                                          ? tokens.accentSubtle
-                                          : (state.highlighted ? tokens.borderDefault : Colors.transparent),
-                                      borderRadius: ZplayRadius.mdAll,
-                                    ),
-                                    child: Row(
-                                      children: [
-                                        // Selection checkbox or Play icon
-                                        if (_isSelecting)
-                                          Container(
-                                            width: 32,
-                                            height: 32,
-                                            decoration: BoxDecoration(
-                                              color: isSelected
-                                                  ? tokens.accent
-                                                  : tokens.borderStrong,
-                                              shape: BoxShape.circle,
-                                            ),
-                                            child: isSelected
-                                                ? Icon(Icons.check_rounded, color: tokens.onAccent, size: 18)
-                                                : null,
-                                          )
-                                        else
-                                          Container(
-                                            width: 36,
-                                            height: 36,
-                                            decoration: BoxDecoration(
-                                              color: tokens.accent.withValues(alpha: 0.2),
-                                              shape: BoxShape.circle,
-                                            ),
-                                            child: Icon(
-                                              Icons.play_arrow_rounded,
-                                              color: tokens.accent,
-                                              size: 22,
-                                            ),
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      // Selection checkbox or Play icon
+                                      if (_isSelecting)
+                                        Container(
+                                          width: 32,
+                                          height: 32,
+                                          decoration: BoxDecoration(
+                                            color: isSelected
+                                                ? tokens.accent
+                                                : tokens.fillStrong,
+                                            shape: BoxShape.circle,
                                           ),
+                                          child: isSelected
+                                              ? Icon(Icons.check_rounded, color: tokens.onAccent, size: 18)
+                                              : null,
+                                        )
+                                      else
+                                        Container(
+                                          width: 36,
+                                          height: 36,
+                                          decoration: BoxDecoration(
+                                            color: tokens.accent.withValues(alpha: 0.2),
+                                            shape: BoxShape.circle,
+                                          ),
+                                          child: Icon(
+                                            Icons.play_arrow_rounded,
+                                            color: tokens.accent,
+                                            size: 22,
+                                          ),
+                                        ),
 
-                                        const SizedBox(width: 14),
+                                      const SizedBox(width: 14),
 
-                                        // Stream Info
-                                        Expanded(
-                                          child: Column(
-                                            crossAxisAlignment: CrossAxisAlignment.start,
-                                            children: [
-                                              Row(
+                                      // Stream Info
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment: CrossAxisAlignment.start,
+                                          children: [
+                                            Row(
+                                              children: [
+                                                // The dot this row used to
+                                                // carry was unconditionally
+                                                // green - liveness claimed for
+                                                // every feed the channel had
+                                                // ever stored, including the
+                                                // ones that have since failed.
+                                                IptvHealthBadge(health: _healthOf(hit)),
+                                                const SizedBox(width: 6),
+                                                Expanded(
+                                                  child: Text(
+                                                    hit.stream.name,
+                                                    maxLines: 1,
+                                                    overflow: TextOverflow.ellipsis,
+                                                    style: ZplayType.subtitle.toStyle(color: tokens.textPrimary),
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                            const SizedBox(height: 2),
+                                            Padding(
+                                              padding: const EdgeInsets.only(left: 13),
+                                              child: Row(
+                                                mainAxisSize: MainAxisSize.min,
                                                 children: [
-                                                  // The dot this row used to
-                                                  // carry was unconditionally
-                                                  // green - liveness claimed for
-                                                  // every feed the channel had
-                                                  // ever stored, including the
-                                                  // ones that have since failed.
-                                                  IptvHealthBadge(health: _healthOf(hit)),
-                                                  const SizedBox(width: 6),
-                                                  Expanded(
+                                                  Flexible(
                                                     child: Text(
-                                                      hit.stream.name,
+                                                      sourceLabel,
                                                       maxLines: 1,
                                                       overflow: TextOverflow.ellipsis,
-                                                      style: ZplayType.subtitle.toStyle(color: tokens.textPrimary),
+                                                      style: ZplayType.caption.toStyle(color: tokens.textSecondary),
                                                     ),
                                                   ),
-                                                ],
-                                              ),
-                                              const SizedBox(height: 2),
-                                              Padding(
-                                                padding: const EdgeInsets.only(left: 13),
-                                                child: Row(
-                                                  mainAxisSize: MainAxisSize.min,
-                                                  children: [
-                                                    Flexible(
+                                                  // Free-to-air is a property
+                                                  // of the source's own label,
+                                                  // not a guess: the built-in
+                                                  // public playlist names
+                                                  // itself 'Free ...' and a
+                                                  // user's playlist 'Your
+                                                  // playlist: ...'. A paid
+                                                  // portal is never marked.
+                                                  if (_isFreeSource(sourceLabel)) ...[
+                                                    const SizedBox(width: 6),
+                                                    Container(
+                                                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                                      decoration: BoxDecoration(
+                                                        color: tokens.fillHover,
+                                                        borderRadius: BorderRadius.circular(
+                                                          ZplayLookRadius.tag,
+                                                        ),
+                                                      ),
                                                       child: Text(
-                                                        sourceLabel,
-                                                        maxLines: 1,
-                                                        overflow: TextOverflow.ellipsis,
-                                                        style: ZplayType.caption.toStyle(color: tokens.textSecondary),
+                                                        'FREE',
+                                                        style: ZplayType.overline.toStyle(color: tokens.textEmphasis),
                                                       ),
                                                     ),
-                                                    // Free-to-air is a property
-                                                    // of the source's own label,
-                                                    // not a guess: the built-in
-                                                    // public playlist names
-                                                    // itself 'Free ...' and a
-                                                    // user's playlist 'Your
-                                                    // playlist: ...'. A paid
-                                                    // portal is never marked.
-                                                    if (_isFreeSource(sourceLabel)) ...[
-                                                      const SizedBox(width: 6),
-                                                      Container(
-                                                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                                        decoration: BoxDecoration(
-                                                          color: tokens.textPrimary.withValues(alpha: ZplayOpacity.borderMedium),
-                                                          borderRadius: ZplayRadius.xsAll,
-                                                        ),
-                                                        child: Text(
-                                                          'FREE',
-                                                          style: ZplayType.overline.toStyle(color: tokens.textEmphasis),
-                                                        ),
-                                                      ),
-                                                    ],
                                                   ],
-                                                ),
+                                                ],
                                               ),
-                                            ],
-                                          ),
-                                        ),
-
-                                        // Format Tag
-                                        Container(
-                                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                          decoration: BoxDecoration(
-                                            color: tokens.textPrimary.withValues(alpha: ZplayOpacity.borderMedium),
-                                            borderRadius: ZplayRadius.xsAll,
-                                          ),
-                                          child: Text(
-                                            hit.stream.containerExt.toUpperCase(),
-                                            style: ZplayType.overline.toStyle(color: tokens.textEmphasis),
-                                          ),
-                                        ),
-
-                                        const SizedBox(width: 8),
-
-                                        // Favorite Pin
-                                        FocusableInkWell(
-                                          borderRadius: ZplayRadius.fullAll,
-                                          onTap: () => _ctrl.toggleFavoriteHit(hit),
-                                          child: SizedBox(
-                                            width: 44,
-                                            height: 44,
-                                            child: Icon(
-                                              isFav ? Icons.star_rounded : Icons.star_outline_rounded,
-                                              color: isFav ? tokens.warning : tokens.textMuted,
-                                              size: 22,
                                             ),
+                                          ],
+                                        ),
+                                      ),
+
+                                      // Format Tag
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                        decoration: BoxDecoration(
+                                          color: tokens.fillHover,
+                                          borderRadius: BorderRadius.circular(
+                                            ZplayLookRadius.tag,
                                           ),
                                         ),
-                                      ],
-                                    ),
+                                        child: Text(
+                                          hit.stream.containerExt.toUpperCase(),
+                                          style: ZplayType.overline.toStyle(color: tokens.textEmphasis),
+                                        ),
+                                      ),
+
+                                      const SizedBox(width: 8),
+
+                                      // Favorite Pin
+                                      FocusableInkWell(
+                                        borderRadius: ZplayRadius.fullAll,
+                                        onTap: () => _ctrl.toggleFavoriteHit(hit),
+                                        child: SizedBox(
+                                          width: 44,
+                                          height: 44,
+                                          child: Icon(
+                                            isFav ? Icons.star_rounded : Icons.star_outline_rounded,
+                                            color: isFav ? tokens.warning : tokens.textMuted,
+                                            size: 22,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                 ),
                               );
@@ -787,7 +907,9 @@ class _IptvChannelSheetState extends State<IptvChannelSheet> {
                     // text-only control - the primary pill above is the only
                     // filled button in the bar.
                     FocusableInkWell(
-                      borderRadius: ZplayRadius.mdAll,
+                      borderRadius: BorderRadius.circular(
+                        ZplayLookRadius.control,
+                      ),
                       enabled: !isScanning,
                       onTap: isScanning ? null : () => _ctrl.getMoreChannels(),
                       child: Padding(

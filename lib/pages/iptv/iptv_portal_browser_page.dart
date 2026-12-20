@@ -154,7 +154,11 @@ class _IptvPortalBrowserPageState extends State<IptvPortalBrowserPage> {
         return Dialog(
           // A dialog carries its own surface: fill only, no resting outline.
           backgroundColor: tokens.surfaceOverlay,
-          shape: const RoundedRectangleBorder(borderRadius: ZplayRadius.lgAll),
+          shape: const RoundedRectangleBorder(
+            borderRadius: BorderRadius.all(
+              Radius.circular(ZplayLookRadius.panel),
+            ),
+          ),
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 500),
             child: Padding(
@@ -242,7 +246,7 @@ class _IptvPortalBrowserPageState extends State<IptvPortalBrowserPage> {
                               SliderTheme(
                                 data: SliderTheme.of(context).copyWith(
                                   activeTrackColor: tokens.accent,
-                                  inactiveTrackColor: tokens.borderStrong,
+                                  inactiveTrackColor: tokens.fillStrong,
                                   thumbColor: tokens.accent,
                                   trackHeight: 3,
                                 ),
@@ -799,7 +803,9 @@ class _IptvPortalBrowserPageState extends State<IptvPortalBrowserPage> {
               decoration: BoxDecoration(
                 // Sheet surface only: no top hairline, the rounded top reads as chrome.
                 color: tokens.surfaceOverlay,
-                borderRadius: ZplayRadius.sheetTop,
+                borderRadius: const BorderRadius.vertical(
+                  top: Radius.circular(ZplayLookRadius.sheet),
+                ),
               ),
               child: Column(
                 children: [
@@ -1063,7 +1069,9 @@ class _IptvPortalBrowserPageState extends State<IptvPortalBrowserPage> {
                               vertical: ZplaySpacing.s8,
                             ),
                             shape: const RoundedRectangleBorder(
-                              borderRadius: ZplayRadius.smAll,
+                              borderRadius: BorderRadius.all(
+                                Radius.circular(ZplayLookRadius.control),
+                              ),
                             ),
                           ),
                           icon: _isCheckingAlive
@@ -1201,7 +1209,9 @@ class _IptvPortalBrowserPageState extends State<IptvPortalBrowserPage> {
                           // what marks it as the category control.
                           FocusableInkWell(
                             onTap: () => _showMobileCategorySheet(context),
-                            borderRadius: ZplayRadius.smAll,
+                            borderRadius: const BorderRadius.all(
+                              Radius.circular(ZplayLookRadius.chip),
+                            ),
                             child: Padding(
                               padding: const EdgeInsets.symmetric(
                                 horizontal: ZplaySpacing.s8,
@@ -1527,9 +1537,11 @@ class _IptvPortalBrowserPageState extends State<IptvPortalBrowserPage> {
                 )
               : null,
           filled: true,
-          fillColor: tokens.surface,
+          fillColor: tokens.fill,
           border: const OutlineInputBorder(
-            borderRadius: ZplayRadius.smAll,
+            borderRadius: BorderRadius.all(
+              Radius.circular(ZplayLookRadius.control),
+            ),
             borderSide: BorderSide.none,
           ),
           contentPadding: contentPadding,
@@ -1550,45 +1562,41 @@ class _IptvPortalBrowserPageState extends State<IptvPortalBrowserPage> {
           _loadSectionData();
         }
       },
-      builder: (context, state) => CardFocusRing(
-        focused: state.focused,
-        radius: ZplayRadius.smAll,
-        child: AnimatedContainer(
-          duration: ZplayMotion.fast,
-          curve: ZplayMotion.standard,
-          padding: const EdgeInsets.symmetric(
-            horizontal: ZplaySpacing.s12,
-            vertical: ZplaySpacing.s8,
-          ),
-          decoration: BoxDecoration(
-            // The selected tab is the only accent fill; unselected tabs are
-            // text-only, so the group reads without a container behind it.
-            color: isSelected ? tokens.accent : Colors.transparent,
-            borderRadius: ZplayRadius.smAll,
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                icon,
-                color: isSelected ? tokens.onAccent : tokens.textSecondary,
-                size: 16,
-              ),
-              const SizedBox(width: ZplaySpacing.s8),
-              Text(
-                label,
-                style: ZplayType.label
-                    .copyWith(
-                      weight: isSelected ? FontWeight.w700 : FontWeight.w500,
-                    )
-                    .toStyle(
-                      color: isSelected
-                          ? tokens.onAccent
-                          : tokens.textSecondary,
-                    ),
-              ),
-            ],
-          ),
+      builder: (context, state) => AnimatedContainer(
+        duration: ZplayMotion.fast,
+        curve: ZplayMotion.standard,
+        padding: const EdgeInsets.symmetric(
+          horizontal: ZplaySpacing.s12,
+          vertical: ZplaySpacing.s8,
+        ),
+        decoration: BoxDecoration(
+          // The selected tab is the only accent fill; unselected tabs are
+          // text-only, so the group reads without a container behind it.
+          color: isSelected ? tokens.accent : Colors.transparent,
+          borderRadius: BorderRadius.circular(ZplayLookRadius.chip),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              icon,
+              color: isSelected ? tokens.onAccent : tokens.textSecondary,
+              size: 16,
+            ),
+            const SizedBox(width: ZplaySpacing.s8),
+            Text(
+              label,
+              style: ZplayType.label
+                  .copyWith(
+                    weight: isSelected ? FontWeight.w700 : FontWeight.w500,
+                  )
+                  .toStyle(
+                    color: isSelected
+                        ? tokens.onAccent
+                        : tokens.textSecondary,
+                  ),
+            ),
+          ],
         ),
       ),
     );
@@ -1834,71 +1842,65 @@ class _CategoryListRow extends StatelessWidget {
     return RepaintBoundary(
       child: FocusableCard(
         onTap: onTap,
-        builder: (context, state) => CardFocusRing(
-          focused: state.focused,
-          radius: ZplayRadius.smAll,
-          child: AnimatedContainer(
-            duration: ZplayMotion.fast,
-            curve: ZplayMotion.standard,
-            padding: const EdgeInsets.symmetric(
-              horizontal: ZplaySpacing.s12,
-              vertical: ZplaySpacing.s8,
-            ),
-            decoration: BoxDecoration(
-              // Selection is a single accent wash; hover is a faint surface
-              // lift. Neither draws a border, and unselected rows stay flat.
-              color: isSelected
-                  ? tokens.accentSubtle
-                  : (state.highlighted
-                        ? tokens.borderSubtle
-                        : Colors.transparent),
-              borderRadius: ZplayRadius.smAll,
-            ),
-            child: Row(
-              children: [
-                // A 3.5 dp accent tick marks the selected row without an outline.
-                Container(
-                  width: 3.5,
-                  height: 16,
-                  decoration: BoxDecoration(
-                    color: isSelected ? tokens.accent : Colors.transparent,
-                    borderRadius: BorderRadius.circular(2),
-                  ),
+        builder: (context, state) => AnimatedContainer(
+          duration: ZplayMotion.fast,
+          curve: ZplayMotion.standard,
+          padding: const EdgeInsets.symmetric(
+            horizontal: ZplaySpacing.s12,
+            vertical: ZplaySpacing.s8,
+          ),
+          decoration: BoxDecoration(
+            // Selection is a single accent wash; hover is a faint surface
+            // lift. Neither draws a border, and unselected rows stay flat.
+            color: isSelected
+                ? tokens.accentSubtle
+                : (state.highlighted ? tokens.fill : Colors.transparent),
+            borderRadius: BorderRadius.circular(ZplayLookRadius.control),
+          ),
+          child: Row(
+            children: [
+              // A 3.5 dp accent tick marks the selected row without an outline.
+              Container(
+                width: 3.5,
+                height: 16,
+                decoration: BoxDecoration(
+                  color: isSelected ? tokens.accent : Colors.transparent,
+                  borderRadius: BorderRadius.circular(2),
                 ),
+              ),
+              const SizedBox(width: ZplaySpacing.s8),
+              if (isFavCategory) ...[
+                Icon(Icons.star_rounded, color: tokens.warning, size: 16),
                 const SizedBox(width: ZplaySpacing.s8),
-                if (isFavCategory) ...[
-                  Icon(Icons.star_rounded, color: tokens.warning, size: 16),
-                  const SizedBox(width: ZplaySpacing.s8),
-                ],
-                Expanded(
-                  child: Text(
-                    category.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: ZplayType.label
-                        .copyWith(
-                          weight: isSelected
-                              ? FontWeight.w700
-                              : FontWeight.w500,
-                        )
-                        .toStyle(
-                          color: isSelected
-                              ? tokens.textPrimary
-                              : tokens.textMuted,
-                        ),
+              ],
+              Expanded(
+                child: Text(
+                  category.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: ZplayType.label
+                      .copyWith(
+                        weight: isSelected
+                            ? FontWeight.w700
+                            : FontWeight.w500,
+                      )
+                      .toStyle(
+                        color: isSelected
+                            ? tokens.textPrimary
+                            : tokens.textMuted,
+                      ),
+                ),
+              ),
+              if (showCount) ...[
+                const SizedBox(width: ZplaySpacing.s8),
+                Text(
+                  '$count',
+                  style: ZplayType.caption.toStyle(
+                    color: isSelected ? tokens.accent : tokens.textMuted,
                   ),
                 ),
-                if (showCount) ...[
-                  const SizedBox(width: ZplaySpacing.s8),
-                  Text(
-                    '$count',
-                    style: ZplayType.caption.toStyle(
-                      color: isSelected ? tokens.accent : tokens.textMuted,
-                    ),
-                  ),
-                ],
               ],
-            ),
+            ],
           ),
         ),
       ),
@@ -2023,11 +2025,7 @@ class _LiveChannelRowState extends State<_LiveChannelRow> {
         : SizedBox(width: size, height: size, child: Center(child: glyph));
     return FocusableCard(
       onTap: widget.onToggleFavorite,
-      builder: (context, starState) => CardFocusRing(
-        focused: starState.focused,
-        radius: ZplayRadius.fullAll,
-        child: ringChild,
-      ),
+      builder: (context, starState) => ringChild,
     );
   }
 
@@ -2037,7 +2035,7 @@ class _LiveChannelRowState extends State<_LiveChannelRow> {
     return DecoratedBox(
       decoration: BoxDecoration(
         color: tokens.danger,
-        borderRadius: ZplayRadius.xsAll,
+        borderRadius: BorderRadius.circular(ZplayLookRadius.tag),
       ),
       child: Padding(
         padding: const EdgeInsets.symmetric(
@@ -2069,8 +2067,8 @@ class _LiveChannelRowState extends State<_LiveChannelRow> {
         layout == _ChannelRowLayout.detailed &&
         MediaQuery.sizeOf(context).width < 440;
     final radius = layout == _ChannelRowLayout.grid
-        ? ZplayRadius.mdAll
-        : ZplayRadius.smAll;
+        ? BorderRadius.circular(ZplayLookRadius.card)
+        : BorderRadius.circular(ZplayLookRadius.control);
     final horizontalPadding = switch (layout) {
       _ChannelRowLayout.detailed =>
         isVerySmall ? ZplaySpacing.s8 : ZplaySpacing.s12,
@@ -2082,37 +2080,33 @@ class _LiveChannelRowState extends State<_LiveChannelRow> {
       child: FocusableCard(
         onTap: widget.onTap,
         builder: (context, state) {
-          final row = CardFocusRing(
-            focused: state.focused,
-            radius: radius,
-            child: AnimatedContainer(
-              duration: ZplayMotion.fast,
-              curve: ZplayMotion.standard,
-              constraints: layout == _ChannelRowLayout.detailed
-                  ? BoxConstraints(minHeight: isCompact ? 48.0 : 56.0)
-                  : null,
-              padding: EdgeInsets.symmetric(
-                horizontal: horizontalPadding,
-                vertical: ZplaySpacing.s8,
-              ),
-              decoration: BoxDecoration(
-                // Resting rows are a plain surface; highlight lifts the fill
-                // only. The radius is the one shape difference between a list
-                // row and a grid card.
-                color: state.highlighted ? tokens.borderStrong : tokens.surface,
-                borderRadius: radius,
-              ),
-              child: switch (layout) {
-                _ChannelRowLayout.detailed => _detailedRow(
-                  tokens,
-                  state,
-                  isVerySmall: isVerySmall,
-                  isCompact: isCompact,
-                ),
-                _ChannelRowLayout.grid => _gridCard(tokens, state),
-                _ChannelRowLayout.compact => _compactRow(tokens, state),
-              },
+          final row = AnimatedContainer(
+            duration: ZplayMotion.fast,
+            curve: ZplayMotion.standard,
+            constraints: layout == _ChannelRowLayout.detailed
+                ? BoxConstraints(minHeight: isCompact ? 48.0 : 56.0)
+                : null,
+            padding: EdgeInsets.symmetric(
+              horizontal: horizontalPadding,
+              vertical: ZplaySpacing.s8,
             ),
+            decoration: BoxDecoration(
+              // Resting rows are a plain surface; highlight lifts the fill
+              // only. The radius is the one shape difference between a list
+              // row and a grid card.
+              color: state.highlighted ? tokens.surfaceRaised : tokens.surface,
+              borderRadius: radius,
+            ),
+            child: switch (layout) {
+              _ChannelRowLayout.detailed => _detailedRow(
+                tokens,
+                state,
+                isVerySmall: isVerySmall,
+                isCompact: isCompact,
+              ),
+              _ChannelRowLayout.grid => _gridCard(tokens, state),
+              _ChannelRowLayout.compact => _compactRow(tokens, state),
+            },
           );
           if (layout != _ChannelRowLayout.detailed) return row;
           return MouseRegion(
@@ -2171,11 +2165,16 @@ class _LiveChannelRowState extends State<_LiveChannelRow> {
             padding: const EdgeInsets.all(ZplaySpacing.s4),
             decoration: BoxDecoration(
               color: tokens.bg,
-              borderRadius: ZplayRadius.xsAll,
+              borderRadius: BorderRadius.circular(ZplayLookRadius.tag),
             ),
             child: s.icon.isNotEmpty
                 ? ClipRRect(
-                    borderRadius: ZplayRadius.xsAll,
+                    borderRadius: BorderRadius.circular(
+                      ZplayLookRadius.inside(
+                        ZplayLookRadius.tag,
+                        ZplaySpacing.s4,
+                      ),
+                    ),
                     child: CachedNetworkImage(
                       imageUrl: s.icon,
                       cacheManager: AppImageCache.manager,
@@ -2209,8 +2208,8 @@ class _LiveChannelRowState extends State<_LiveChannelRow> {
             vertical: ZplaySpacing.s4,
           ),
           decoration: BoxDecoration(
-            color: tokens.borderStrong,
-            borderRadius: ZplayRadius.xsAll,
+            color: tokens.fill,
+            borderRadius: BorderRadius.circular(ZplayLookRadius.tag),
           ),
           child: Text(
             badgeLabel,
@@ -2344,29 +2343,27 @@ class _LiveChannelRowState extends State<_LiveChannelRow> {
         // while the visible disc keeps its 32 dp size.
         FocusableCard(
           onTap: widget.onTap,
-          builder: (context, playState) => CardFocusRing(
-            focused: playState.focused,
-            radius: ZplayRadius.fullAll,
-            child: SizedBox(
-              width: actionSize,
-              height: actionSize,
-              child: Center(
-                child: AnimatedContainer(
-                  duration: ZplayMotion.fast,
-                  curve: ZplayMotion.standard,
-                  width: 32,
-                  height: 32,
-                  decoration: BoxDecoration(
-                    color: (state.highlighted || playState.highlighted)
-                        ? tokens.accent
-                        : tokens.borderSubtle,
-                    shape: BoxShape.circle,
-                  ),
-                  child: Icon(
-                    Icons.play_arrow_rounded,
-                    color: tokens.onAccent,
-                    size: 20,
-                  ),
+          builder: (context, playState) => SizedBox(
+            width: actionSize,
+            height: actionSize,
+            child: Center(
+              child: AnimatedContainer(
+                duration: ZplayMotion.fast,
+                curve: ZplayMotion.standard,
+                width: 32,
+                height: 32,
+                decoration: BoxDecoration(
+                  color: (state.highlighted || playState.highlighted)
+                      ? tokens.accent
+                      : tokens.fill,
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(
+                  Icons.play_arrow_rounded,
+                  color: (state.highlighted || playState.highlighted)
+                      ? tokens.onAccent
+                      : tokens.textPrimary,
+                  size: 20,
                 ),
               ),
             ),
@@ -2396,10 +2393,15 @@ class _LiveChannelRowState extends State<_LiveChannelRow> {
                 padding: const EdgeInsets.all(ZplaySpacing.s2),
                 decoration: BoxDecoration(
                   color: tokens.bg,
-                  borderRadius: ZplayRadius.xsAll,
+                  borderRadius: BorderRadius.circular(ZplayLookRadius.tag),
                 ),
                 child: ClipRRect(
-                  borderRadius: ZplayRadius.xsAll,
+                  borderRadius: BorderRadius.circular(
+                    ZplayLookRadius.inside(
+                      ZplayLookRadius.tag,
+                      ZplaySpacing.s2,
+                    ),
+                  ),
                   child: CachedNetworkImage(
                     imageUrl: s.icon,
                     cacheManager: AppImageCache.manager,
@@ -2420,8 +2422,8 @@ class _LiveChannelRowState extends State<_LiveChannelRow> {
                   vertical: ZplaySpacing.s2,
                 ),
                 decoration: BoxDecoration(
-                  color: tokens.borderSubtle,
-                  borderRadius: ZplayRadius.xsAll,
+                  color: tokens.fill,
+                  borderRadius: BorderRadius.circular(ZplayLookRadius.tag),
                 ),
                 child: Text(
                   '#${widget.index}',
@@ -2466,10 +2468,8 @@ class _LiveChannelRowState extends State<_LiveChannelRow> {
                 vertical: ZplaySpacing.s2,
               ),
               decoration: BoxDecoration(
-                color: tokens.textPrimary.withValues(
-                  alpha: ZplayOpacity.borderMedium,
-                ),
-                borderRadius: ZplayRadius.xsAll,
+                color: tokens.fill,
+                borderRadius: BorderRadius.circular(ZplayLookRadius.tag),
               ),
               child: Text(
                 s.containerExt.toUpperCase(),
@@ -2482,12 +2482,12 @@ class _LiveChannelRowState extends State<_LiveChannelRow> {
               width: 26,
               height: 26,
               decoration: BoxDecoration(
-                color: state.highlighted ? tokens.accent : tokens.borderSubtle,
+                color: state.highlighted ? tokens.accent : tokens.fill,
                 shape: BoxShape.circle,
               ),
               child: Icon(
                 Icons.play_arrow_rounded,
-                color: tokens.onAccent,
+                color: state.highlighted ? tokens.onAccent : tokens.textPrimary,
                 size: 16,
               ),
             ),
@@ -2516,7 +2516,7 @@ class _LiveChannelRowState extends State<_LiveChannelRow> {
             width: 32,
             height: 24,
             child: ClipRRect(
-              borderRadius: ZplayRadius.xsAll,
+              borderRadius: BorderRadius.circular(ZplayLookRadius.tag),
               child: CachedNetworkImage(
                 imageUrl: s.icon,
                 cacheManager: AppImageCache.manager,
@@ -2594,89 +2594,81 @@ class _VodSeriesCardState extends State<_VodSeriesCard> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Expanded(
-                child: CardFocusRing(
-                  focused: state.focused,
-                  radius: ZplayRadius.mdAll,
-                  child: Container(
-                    decoration: BoxDecoration(
-                      // Fill only — no frame and no glow around the poster.
-                      color: tokens.surface,
-                      borderRadius: ZplayRadius.mdAll,
-                    ),
-                    child: ClipRRect(
-                      borderRadius: ZplayRadius.mdAll,
-                      child: Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          s.icon.isNotEmpty
-                              ? CachedNetworkImage(
-                                  imageUrl: s.icon,
-                                  cacheManager: AppImageCache.manager,
-                                  fit: BoxFit.cover,
-                                  memCacheWidth: 256,
-                                  errorWidget: (_, _, _) => Center(
-                                    child: Icon(
-                                      Icons.movie_rounded,
-                                      color: tokens.textDisabled,
-                                      size: 32,
-                                    ),
-                                  ),
-                                )
-                              : Center(
+                child: Container(
+                  decoration: BoxDecoration(
+                    // Fill only — no frame and no glow around the poster.
+                    color: tokens.surface,
+                    borderRadius: BorderRadius.circular(ZplayLookRadius.card),
+                  ),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(ZplayLookRadius.card),
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        s.icon.isNotEmpty
+                            ? CachedNetworkImage(
+                                imageUrl: s.icon,
+                                cacheManager: AppImageCache.manager,
+                                fit: BoxFit.cover,
+                                memCacheWidth: 256,
+                                errorWidget: (_, _, _) => Center(
                                   child: Icon(
                                     Icons.movie_rounded,
                                     color: tokens.textDisabled,
                                     size: 32,
                                   ),
                                 ),
-                          // Over-art scrim: keeps the play glyph readable on any still.
-                          if (state.highlighted)
-                            Positioned.fill(
-                              child: ColoredBox(
-                                color: const Color(0x73000000),
-                                child: Center(
-                                  child: Icon(
-                                    Icons.play_circle_fill_rounded,
-                                    color: tokens.accent,
-                                    size: 40,
-                                  ),
+                              )
+                            : Center(
+                                child: Icon(
+                                  Icons.movie_rounded,
+                                  color: tokens.textDisabled,
+                                  size: 32,
                                 ),
                               ),
-                            ),
-                          // Floating Favorite Star Button — its own focus target, so
-                          // a remote can reach it and the ring marks it.
-                          Positioned(
-                            top: ZplaySpacing.s8,
-                            right: ZplaySpacing.s8,
-                            child: FocusableCard(
-                              onTap: widget.onToggleFavorite,
-                              builder: (context, starState) => CardFocusRing(
-                                focused: starState.focused,
-                                radius: ZplayRadius.fullAll,
-                                child: Container(
-                                  padding: const EdgeInsets.all(
-                                    ZplaySpacing.s4,
-                                  ),
-                                  decoration: const BoxDecoration(
-                                    // Scrim over artwork so the glyph stays legible.
-                                    color: Color(0xBF000000),
-                                    shape: BoxShape.circle,
-                                  ),
-                                  child: Icon(
-                                    widget.isFavorite
-                                        ? Icons.star_rounded
-                                        : Icons.star_outline_rounded,
-                                    color: widget.isFavorite
-                                        ? tokens.warning
-                                        : tokens.textPrimary,
-                                    size: 16,
-                                  ),
+                        // Over-art scrim: keeps the play glyph readable on any still.
+                        if (state.highlighted)
+                          Positioned.fill(
+                            child: ColoredBox(
+                              color: const Color(0x73000000),
+                              child: Center(
+                                child: Icon(
+                                  Icons.play_circle_fill_rounded,
+                                  color: tokens.accent,
+                                  size: 40,
                                 ),
                               ),
                             ),
                           ),
-                        ],
-                      ),
+                        // Floating Favorite Star Button — its own focus target, so
+                        // a remote can reach it and the ring marks it.
+                        Positioned(
+                          top: ZplaySpacing.s8,
+                          right: ZplaySpacing.s8,
+                          child: FocusableCard(
+                            onTap: widget.onToggleFavorite,
+                            builder: (context, starState) => Container(
+                              padding: const EdgeInsets.all(
+                                ZplaySpacing.s4,
+                              ),
+                              decoration: const BoxDecoration(
+                                // Scrim over artwork so the glyph stays legible.
+                                color: Color(0xBF000000),
+                                shape: BoxShape.circle,
+                              ),
+                              child: Icon(
+                                widget.isFavorite
+                                    ? Icons.star_rounded
+                                    : Icons.star_outline_rounded,
+                                color: widget.isFavorite
+                                    ? tokens.warning
+                                    : tokens.textPrimary,
+                                size: 16,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ),
@@ -2816,7 +2808,9 @@ class _SeriesEpisodesSheetState extends State<_SeriesEpisodesSheet> {
       decoration: BoxDecoration(
         // Sheet surface only: no top hairline; the rounded top is the chrome.
         color: tokens.surfaceOverlay,
-        borderRadius: ZplayRadius.sheetTop,
+        borderRadius: const BorderRadius.vertical(
+          top: Radius.circular(ZplayLookRadius.sheet),
+        ),
       ),
       child: Column(
         children: [
@@ -2879,60 +2873,60 @@ class _SeriesEpisodesSheetState extends State<_SeriesEpisodesSheet> {
                       final ep = _episodes[index];
                       return FocusableCard(
                         onTap: () => _playEpisode(ep),
-                        builder: (context, state) => CardFocusRing(
-                          focused: state.focused,
-                          radius: ZplayRadius.smAll,
-                          child: AnimatedContainer(
-                            duration: ZplayMotion.fast,
-                            curve: ZplayMotion.standard,
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: ZplaySpacing.s12,
-                              vertical: ZplaySpacing.s12,
+                        builder: (context, state) => AnimatedContainer(
+                          duration: ZplayMotion.fast,
+                          curve: ZplayMotion.standard,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: ZplaySpacing.s12,
+                            vertical: ZplaySpacing.s12,
+                          ),
+                          decoration: BoxDecoration(
+                            color: state.highlighted
+                                ? tokens.surfaceRaised
+                                : tokens.surface,
+                            borderRadius: BorderRadius.circular(
+                              ZplayLookRadius.control,
                             ),
-                            decoration: BoxDecoration(
-                              color: state.highlighted
-                                  ? tokens.borderStrong
-                                  : tokens.surface,
-                              borderRadius: ZplayRadius.smAll,
-                            ),
-                            child: Row(
-                              children: [
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: ZplaySpacing.s8,
-                                    vertical: ZplaySpacing.s4,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: tokens.accentSubtle,
-                                    borderRadius: ZplayRadius.xsAll,
-                                  ),
-                                  child: Text(
-                                    'S${ep.season}E${ep.episode}',
-                                    style: ZplayType.label.toStyle(
-                                      color: tokens.accent,
-                                    ),
+                          ),
+                          child: Row(
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: ZplaySpacing.s8,
+                                  vertical: ZplaySpacing.s4,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: tokens.accentSubtle,
+                                  borderRadius: BorderRadius.circular(
+                                    ZplayLookRadius.tag,
                                   ),
                                 ),
-                                const SizedBox(width: ZplaySpacing.s12),
-                                Expanded(
-                                  child: Text(
-                                    ep.title.isNotEmpty
-                                        ? ep.title
-                                        : 'Episode ${ep.episode}',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: ZplayType.subtitle.toStyle(
-                                      color: tokens.textPrimary,
-                                    ),
+                                child: Text(
+                                  'S${ep.season}E${ep.episode}',
+                                  style: ZplayType.label.toStyle(
+                                    color: tokens.accent,
                                   ),
                                 ),
-                                const SizedBox(width: ZplaySpacing.s8),
-                                Icon(
-                                  Icons.play_circle_fill_rounded,
-                                  color: tokens.accent,
+                              ),
+                              const SizedBox(width: ZplaySpacing.s12),
+                              Expanded(
+                                child: Text(
+                                  ep.title.isNotEmpty
+                                      ? ep.title
+                                      : 'Episode ${ep.episode}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: ZplayType.subtitle.toStyle(
+                                    color: tokens.textPrimary,
+                                  ),
                                 ),
-                              ],
-                            ),
+                              ),
+                              const SizedBox(width: ZplaySpacing.s8),
+                              Icon(
+                                Icons.play_circle_fill_rounded,
+                                color: tokens.accent,
+                              ),
+                            ],
                           ),
                         ),
                       );
@@ -2956,25 +2950,21 @@ class _VerticalScrollButton extends StatelessWidget {
     final tokens = context.tokens;
     return FocusableCard(
       onTap: onTap,
-      builder: (context, state) => CardFocusRing(
-        focused: state.focused,
-        radius: ZplayRadius.fullAll,
-        child: AnimatedContainer(
-          duration: ZplayMotion.fast,
-          curve: ZplayMotion.standard,
-          width: 36,
-          height: 36,
-          decoration: BoxDecoration(
-            // Floats over content: an opaque raised fill keeps it legible; the
-            // highlight turns it into the one accent. No outline, no shadow.
-            color: state.highlighted ? tokens.accent : tokens.surfaceRaised,
-            shape: BoxShape.circle,
-          ),
-          child: Icon(
-            icon,
-            color: state.highlighted ? tokens.onAccent : tokens.textPrimary,
-            size: 22,
-          ),
+      builder: (context, state) => AnimatedContainer(
+        duration: ZplayMotion.fast,
+        curve: ZplayMotion.standard,
+        width: 36,
+        height: 36,
+        decoration: BoxDecoration(
+          // Floats over content: an opaque raised fill keeps it legible; the
+          // highlight turns it into the one accent. No outline, no shadow.
+          color: state.highlighted ? tokens.accent : tokens.surfaceRaised,
+          shape: BoxShape.circle,
+        ),
+        child: Icon(
+          icon,
+          color: state.highlighted ? tokens.onAccent : tokens.textPrimary,
+          size: 22,
         ),
       ),
     );

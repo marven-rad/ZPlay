@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart';
+import '../../dpad/dpad_traversal.dart';
 import '../../services/player/player_settings.dart';
 import '../../services/theme/app_theme_service.dart';
 import '../../services/theme/design_tokens.dart';
@@ -11,7 +12,16 @@ class PlayerSubStyleModal extends StatefulWidget {
   final Player? player;
   final VoidCallback onClose;
 
-  const PlayerSubStyleModal({super.key, this.player, required this.onClose});
+  /// Takes focus when the modal closes from its own Close button, so a remote
+  /// lands back on the control that opened it. Null keeps today's behaviour.
+  final FocusNode? returnFocus;
+
+  const PlayerSubStyleModal({
+    super.key,
+    this.player,
+    required this.onClose,
+    this.returnFocus,
+  });
 
   @override
   State<PlayerSubStyleModal> createState() => _PlayerSubStyleModalState();
@@ -57,8 +67,36 @@ class _PlayerSubStyleModalState extends State<PlayerSubStyleModal>
     _tabController = TabController(length: 5, vsync: this);
   }
 
+  bool _returned = false;
+
+  void _close() {
+    _returned = true;
+    widget.onClose();
+    final back = widget.returnFocus;
+    if (back == null) return;
+    back.requestFocus();
+    // The caller usually re-includes [returnFocus] (it sat under an
+    // `ExcludeFocus` while the modal was up) only in the frame that drops the
+    // modal, so the request above can be refused; ask again once that frame is
+    // done, as the D-pad layer's own choice so it does not move the ring on to
+    // the stop nearest the button that just vanished.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _giveBack(back));
+  }
+
+  static void _giveBack(FocusNode back) {
+    if (back.context != null && back.canRequestFocus && !back.hasPrimaryFocus) {
+      Dpad.giveFocus(back);
+    }
+  }
+
   @override
   void dispose() {
+    // Dismissed some other way (Back): the caller drops the modal, and focus
+    // still goes home once the frame is done.
+    final back = widget.returnFocus;
+    if (!_returned && back != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _giveBack(back));
+    }
     _tabController.dispose();
     super.dispose();
   }
@@ -108,7 +146,7 @@ class _PlayerSubStyleModalState extends State<PlayerSubStyleModal>
             child: PlayerGlassCard(
               width: cardWidth,
               height: cardHeight,
-              borderRadius: ZplayRadius.lg,
+              borderRadius: ZplayLookRadius.panel,
               padding: EdgeInsets.zero,
               child: Column(
                 children: [
@@ -158,9 +196,6 @@ class _PlayerSubStyleModalState extends State<PlayerSubStyleModal>
         horizontal: ZplaySpacing.s16,
         vertical: isSmall ? ZplaySpacing.s8 : ZplaySpacing.s12,
       ),
-      decoration: BoxDecoration(
-        border: Border(bottom: BorderSide(color: PlayerTheme.edgeSoft)),
-      ),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
@@ -171,7 +206,8 @@ class _PlayerSubStyleModalState extends State<PlayerSubStyleModal>
                 height: isSmall ? 28 : 34,
                 decoration: BoxDecoration(
                   color: PlayerTheme.accentSoft,
-                  borderRadius: ZplayRadius.smAll,
+                  borderRadius:
+                      BorderRadius.circular(ZplayLookRadius.chip),
                 ),
                 child: Icon(
                   Icons.subtitles_rounded,
@@ -223,7 +259,7 @@ class _PlayerSubStyleModalState extends State<PlayerSubStyleModal>
                   color: tokens.textPrimary,
                 ),
                 tooltip: 'Close',
-                onPressed: widget.onClose,
+                onPressed: _close,
               ),
             ],
           ),
@@ -274,24 +310,12 @@ class _PlayerSubStyleModalState extends State<PlayerSubStyleModal>
       margin: const EdgeInsets.fromLTRB(14, 10, 14, 6),
       height: 74,
       decoration: BoxDecoration(
-        borderRadius: ZplayRadius.mdAll,
-        gradient: const LinearGradient(
-          colors: [Color(0xFF0F172A), Color(0xFF020617), Color(0xFF1E1B4B)],
+        borderRadius: BorderRadius.circular(ZplayLookRadius.control),
+        gradient: LinearGradient(
+          colors: [tokens.surfaceRaised, tokens.bg, tokens.surface],
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
         ),
-        border: Border.all(
-          color: tokens.textPrimary.withValues(
-            alpha: ZplayOpacity.borderMedium,
-          ),
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: tokens.bg.withValues(alpha: 0.45),
-            blurRadius: 8,
-            offset: const Offset(0, 3),
-          ),
-        ],
       ),
       clipBehavior: Clip.antiAlias,
       child: Stack(
@@ -313,7 +337,7 @@ class _PlayerSubStyleModalState extends State<PlayerSubStyleModal>
             ),
             decoration: BoxDecoration(
               color: boxColor,
-              borderRadius: ZplayRadius.xsAll,
+              borderRadius: BorderRadius.circular(ZplayLookRadius.tag),
             ),
             child: Text(
               'ZPlay • Sample Subtitle Preview',
@@ -372,9 +396,6 @@ class _PlayerSubStyleModalState extends State<PlayerSubStyleModal>
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-      decoration: BoxDecoration(
-        border: Border(bottom: BorderSide(color: PlayerTheme.edgeSoft)),
-      ),
       child: SingleChildScrollView(
         scrollDirection: Axis.horizontal,
         physics: const BouncingScrollPhysics(),
@@ -388,7 +409,7 @@ class _PlayerSubStyleModalState extends State<PlayerSubStyleModal>
                   preset,
                   player: widget.player,
                 ),
-                borderRadius: ZplayRadius.smAll,
+                borderRadius: BorderRadius.circular(ZplayLookRadius.chip),
                 child: AnimatedContainer(
                   duration: const Duration(milliseconds: 180),
                   padding: const EdgeInsets.symmetric(
@@ -396,12 +417,14 @@ class _PlayerSubStyleModalState extends State<PlayerSubStyleModal>
                     vertical: 6,
                   ),
                   decoration: BoxDecoration(
-                    color: isSelected ? PlayerTheme.accent : PlayerTheme.raised,
-                    borderRadius: ZplayRadius.smAll,
+                    color: isSelected ? PlayerTheme.accent : tokens.fill,
+                    borderRadius: BorderRadius.circular(
+                      ZplayLookRadius.chip,
+                    ),
                     border: Border.all(
                       color: isSelected
                           ? PlayerTheme.accentGlow
-                          : PlayerTheme.edgeSoft,
+                          : Colors.transparent,
                     ),
                   ),
                   child: Row(
@@ -415,10 +438,6 @@ class _PlayerSubStyleModalState extends State<PlayerSubStyleModal>
                           decoration: BoxDecoration(
                             color: _parseColorFromHex(preset.textColor),
                             shape: BoxShape.circle,
-                            border: Border.all(
-                              color: tokens.textPrimary.withValues(alpha: 0.30),
-                              width: 0.8,
-                            ),
                           ),
                         ),
                       Text(
@@ -454,10 +473,7 @@ class _PlayerSubStyleModalState extends State<PlayerSubStyleModal>
     final tokens = context.tokens;
 
     return Container(
-      decoration: BoxDecoration(
-        color: tokens.bg.withValues(alpha: 0.09),
-        border: Border(bottom: BorderSide(color: PlayerTheme.edgeSoft)),
-      ),
+      decoration: BoxDecoration(color: tokens.fill),
       child: TabBar(
         controller: _tabController,
         isScrollable: true,
@@ -515,9 +531,8 @@ class _PlayerSubStyleModalState extends State<PlayerSubStyleModal>
             vertical: ZplaySpacing.s4,
           ),
           decoration: BoxDecoration(
-            color: PlayerTheme.raised,
-            borderRadius: ZplayRadius.smAll,
-            border: Border.all(color: PlayerTheme.edgeSoft),
+            color: tokens.fill,
+            borderRadius: BorderRadius.circular(ZplayLookRadius.control),
           ),
           child: DropdownButtonHideUnderline(
             child: DropdownButton<String>(
@@ -681,19 +696,19 @@ class _PlayerSubStyleModalState extends State<PlayerSubStyleModal>
                 item['hex'],
                 player: widget.player,
               ),
-              borderRadius: ZplayRadius.smAll,
+              borderRadius: BorderRadius.circular(ZplayLookRadius.chip),
               child: Container(
                 padding: const EdgeInsets.symmetric(
                   horizontal: 10,
                   vertical: 7,
                 ),
                 decoration: BoxDecoration(
-                  color: isSelected ? PlayerTheme.accent : PlayerTheme.raised,
-                  borderRadius: ZplayRadius.smAll,
+                  color: isSelected ? PlayerTheme.accent : tokens.fill,
+                  borderRadius: BorderRadius.circular(ZplayLookRadius.chip),
                   border: Border.all(
                     color: isSelected
                         ? PlayerTheme.accentGlow
-                        : PlayerTheme.edgeSoft,
+                        : Colors.transparent,
                   ),
                 ),
                 child: Row(
@@ -705,10 +720,6 @@ class _PlayerSubStyleModalState extends State<PlayerSubStyleModal>
                       decoration: BoxDecoration(
                         color: item['color'] as Color,
                         shape: BoxShape.circle,
-                        border: Border.all(
-                          color: tokens.textPrimary.withValues(alpha: 0.38),
-                          width: 0.8,
-                        ),
                       ),
                     ),
                     const SizedBox(width: ZplaySpacing.s8),
@@ -745,21 +756,21 @@ class _PlayerSubStyleModalState extends State<PlayerSubStyleModal>
                   opt['hex'],
                   player: widget.player,
                 ),
-                borderRadius: ZplayRadius.smAll,
+                borderRadius: BorderRadius.circular(ZplayLookRadius.control),
                 child: Container(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 14,
                     vertical: 10,
                   ),
                   decoration: BoxDecoration(
-                    color: isSelected
-                        ? PlayerTheme.accentSoft
-                        : PlayerTheme.raised,
-                    borderRadius: ZplayRadius.smAll,
+                    color: isSelected ? PlayerTheme.accentSoft : tokens.fill,
+                    borderRadius: BorderRadius.circular(
+                      ZplayLookRadius.control,
+                    ),
                     border: Border.all(
                       color: isSelected
                           ? PlayerTheme.accent
-                          : PlayerTheme.edgeSoft,
+                          : Colors.transparent,
                     ),
                   ),
                   child: Row(
@@ -772,12 +783,8 @@ class _PlayerSubStyleModalState extends State<PlayerSubStyleModal>
                             height: 20,
                             decoration: BoxDecoration(
                               color: _parseColorFromHex(opt['hex']),
-                              borderRadius: ZplayRadius.xsAll,
-                              border: Border.all(
-                                color: tokens.textPrimary.withValues(
-                                  alpha: 0.30,
-                                ),
-                              ),
+                              borderRadius:
+                                  BorderRadius.circular(ZplayLookRadius.tag),
                             ),
                           ),
                           const SizedBox(width: ZplaySpacing.s12),
@@ -833,19 +840,19 @@ class _PlayerSubStyleModalState extends State<PlayerSubStyleModal>
                 item['hex'],
                 player: widget.player,
               ),
-              borderRadius: ZplayRadius.smAll,
+              borderRadius: BorderRadius.circular(ZplayLookRadius.chip),
               child: Container(
                 padding: const EdgeInsets.symmetric(
                   horizontal: 10,
                   vertical: 7,
                 ),
                 decoration: BoxDecoration(
-                  color: isSelected ? PlayerTheme.accent : PlayerTheme.raised,
-                  borderRadius: ZplayRadius.smAll,
+                  color: isSelected ? PlayerTheme.accent : tokens.fill,
+                  borderRadius: BorderRadius.circular(ZplayLookRadius.chip),
                   border: Border.all(
                     color: isSelected
                         ? PlayerTheme.accentGlow
-                        : PlayerTheme.edgeSoft,
+                        : Colors.transparent,
                   ),
                 ),
                 child: Row(
@@ -857,10 +864,6 @@ class _PlayerSubStyleModalState extends State<PlayerSubStyleModal>
                       decoration: BoxDecoration(
                         color: item['color'] as Color,
                         shape: BoxShape.circle,
-                        border: Border.all(
-                          color: tokens.textPrimary.withValues(alpha: 0.38),
-                          width: 0.8,
-                        ),
                       ),
                     ),
                     const SizedBox(width: ZplaySpacing.s8),
@@ -996,14 +999,16 @@ class _PlayerSubStyleModalState extends State<PlayerSubStyleModal>
       child: FocusableInkWell(
         onTap: () =>
             PlayerSettings.setSubAlignX(alignVal, player: widget.player),
-        borderRadius: ZplayRadius.smAll,
+        borderRadius: BorderRadius.circular(ZplayLookRadius.control),
         child: Container(
           padding: const EdgeInsets.symmetric(vertical: 10),
           decoration: BoxDecoration(
-            color: isSelected ? PlayerTheme.accent : PlayerTheme.raised,
-            borderRadius: ZplayRadius.smAll,
+            color: isSelected ? PlayerTheme.accent : tokens.fill,
+            borderRadius: BorderRadius.circular(ZplayLookRadius.control),
             border: Border.all(
-              color: isSelected ? PlayerTheme.accentGlow : PlayerTheme.edgeSoft,
+              color: isSelected
+                  ? PlayerTheme.accentGlow
+                  : Colors.transparent,
             ),
           ),
           child: Column(
@@ -1082,14 +1087,16 @@ class _PlayerSubStyleModalState extends State<PlayerSubStyleModal>
           child: FocusableInkWell(
             onTap: () =>
                 PlayerSettings.setUseLibass(false, player: widget.player),
-            borderRadius: ZplayRadius.smAll,
+            borderRadius: BorderRadius.circular(ZplayLookRadius.control),
             child: Container(
               padding: const EdgeInsets.all(ZplaySpacing.s12),
               decoration: BoxDecoration(
-                color: !useLibass ? PlayerTheme.accentSoft : PlayerTheme.raised,
-                borderRadius: ZplayRadius.smAll,
+                color: !useLibass ? PlayerTheme.accentSoft : tokens.fill,
+                borderRadius: BorderRadius.circular(ZplayLookRadius.control),
                 border: Border.all(
-                  color: !useLibass ? PlayerTheme.accent : PlayerTheme.edgeSoft,
+                  color: !useLibass
+                      ? PlayerTheme.accent
+                      : Colors.transparent,
                 ),
               ),
               child: Row(
@@ -1138,14 +1145,14 @@ class _PlayerSubStyleModalState extends State<PlayerSubStyleModal>
           child: FocusableInkWell(
             onTap: () =>
                 PlayerSettings.setUseLibass(true, player: widget.player),
-            borderRadius: ZplayRadius.smAll,
+            borderRadius: BorderRadius.circular(ZplayLookRadius.control),
             child: Container(
               padding: const EdgeInsets.all(ZplaySpacing.s12),
               decoration: BoxDecoration(
-                color: useLibass ? PlayerTheme.accentSoft : PlayerTheme.raised,
-                borderRadius: ZplayRadius.smAll,
+                color: useLibass ? PlayerTheme.accentSoft : tokens.fill,
+                borderRadius: BorderRadius.circular(ZplayLookRadius.control),
                 border: Border.all(
-                  color: useLibass ? PlayerTheme.accent : PlayerTheme.edgeSoft,
+                  color: useLibass ? PlayerTheme.accent : Colors.transparent,
                 ),
               ),
               child: Row(
@@ -1199,18 +1206,18 @@ class _PlayerSubStyleModalState extends State<PlayerSubStyleModal>
                 m['val']!,
                 player: widget.player,
               ),
-              borderRadius: ZplayRadius.smAll,
+              borderRadius: BorderRadius.circular(ZplayLookRadius.control),
               child: Container(
                 padding: const EdgeInsets.all(ZplaySpacing.s12),
                 decoration: BoxDecoration(
-                  color: isSelected
-                      ? PlayerTheme.accentSoft
-                      : PlayerTheme.raised,
-                  borderRadius: ZplayRadius.smAll,
+                  color: isSelected ? PlayerTheme.accentSoft : tokens.fill,
+                  borderRadius: BorderRadius.circular(
+                    ZplayLookRadius.control,
+                  ),
                   border: Border.all(
                     color: isSelected
                         ? PlayerTheme.accent
-                        : PlayerTheme.edgeSoft,
+                        : Colors.transparent,
                   ),
                 ),
                 child: Row(
@@ -1287,9 +1294,8 @@ class _PlayerSubStyleModalState extends State<PlayerSubStyleModal>
         vertical: ZplaySpacing.s8,
       ),
       decoration: BoxDecoration(
-        color: PlayerTheme.raised,
-        borderRadius: ZplayRadius.smAll,
-        border: Border.all(color: PlayerTheme.edgeSoft),
+        color: tokens.fill,
+        borderRadius: BorderRadius.circular(ZplayLookRadius.control),
       ),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -1324,7 +1330,7 @@ class _PlayerSubStyleModalState extends State<PlayerSubStyleModal>
       thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
       overlayShape: const RoundSliderOverlayShape(overlayRadius: 12),
       activeTrackColor: PlayerTheme.accent,
-      inactiveTrackColor: tokens.borderStrong,
+      inactiveTrackColor: tokens.fillStrong,
       thumbColor: tokens.textPrimary,
     );
   }

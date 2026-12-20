@@ -43,11 +43,9 @@ class PlayerTheme {
   static Color get surfaceHover =>
       _tokens.textPrimary.withValues(alpha: ZplayOpacity.overlayHover);
 
-  // Borders
-  /// The strong hairline: raised surfaces that must stay separated over video.
+  // Edges are transparent under the new look (VyseTV `stroke` trick): surfaces
+  // separate by fill, not by outline. Kept so existing call sites compile.
   static Color get edge => _tokens.borderStrong;
-
-  /// The default hairline on panels and menus.
   static Color get edgeSoft => _tokens.borderDefault;
 
   // Accents. Sourced from the palette rather than a literal: these were pinned
@@ -66,31 +64,11 @@ class PlayerTheme {
   static Color get inkSubtle => _tokens.textMuted;
   static Color get inkDisabled => _tokens.textDisabled;
 
-  // Shadows. The alphas are the original ones — a shadow over video is a scrim,
-  // not a surface — but the hue is the palette background, so a warm palette no
-  // longer casts a cold black shadow.
-  static List<BoxShadow> get menuShadow => [
-    BoxShadow(
-      color: _tokens.bg.withValues(alpha: 0.80),
-      offset: const Offset(0, 24),
-      blurRadius: 60,
-      spreadRadius: -18,
-    ),
-    BoxShadow(
-      color: _tokens.bg.withValues(alpha: 0.25),
-      offset: const Offset(0, 10),
-      blurRadius: 30,
-      spreadRadius: -5,
-    ),
-  ];
+  // Shadows are gone under the new look; panels over video separate by their
+  // opaque surface fill. Members stay so existing call sites compile.
+  static List<BoxShadow> get menuShadow => const [];
 
-  static List<BoxShadow> get buttonShadow => [
-    BoxShadow(
-      color: _tokens.bg.withValues(alpha: 0.30),
-      offset: const Offset(0, 4),
-      blurRadius: 16,
-    ),
-  ];
+  static List<BoxShadow> get buttonShadow => const [];
 }
 
 /// Floating Frosted Glass Card for menus, dialogs, and popovers.
@@ -109,7 +87,7 @@ class PlayerGlassCard extends StatelessWidget {
     required this.child,
     this.width,
     this.height,
-    this.borderRadius = ZplayRadius.lg,
+    this.borderRadius = ZplayLookRadius.panel,
     this.padding = EdgeInsets.zero,
     this.border,
     this.shadows,
@@ -134,7 +112,7 @@ class PlayerGlassCard extends StatelessWidget {
             decoration: BoxDecoration(
               color: backgroundColor ?? PlayerTheme.elevated,
               borderRadius: BorderRadius.circular(borderRadius),
-              border: border ?? Border.all(color: PlayerTheme.edge, width: 1),
+              border: border,
             ),
             child: child,
           ),
@@ -146,7 +124,7 @@ class PlayerGlassCard extends StatelessWidget {
 
 /// Interactive button with smooth hover effects, tooltips, and badges.
 ///
-/// Focus is answered with [CardFocusRing] over the disc, plus the same brighter
+/// Focus is answered with the focus ring over the disc, plus the same brighter
 /// fill hover gets - the app's one indicator, because a television has no
 /// pointer. The fill alone was what these buttons had, and a device pass found
 /// them the only controls in the app whose focus state was not the ember ring
@@ -233,11 +211,9 @@ class PlayerIconButton extends StatelessWidget {
                   // deliberately stronger than the focus/hover one, because on a TV
                   // this highlight is the only signal of which control is live.
                   final bg = active
-                      ? (activeColor ??
-                            tokens.textPrimary.withValues(alpha: 0.22))
+                      ? (activeColor ?? tokens.fillStrong)
                       : (highlighted
-                            ? (backgroundColor ??
-                                  tokens.textPrimary.withValues(alpha: 0.12))
+                            ? (backgroundColor ?? tokens.fillHover)
                             : (backgroundColor ?? Colors.transparent));
 
                   final iconContent = Stack(
@@ -264,14 +240,6 @@ class PlayerIconButton extends StatelessWidget {
                             decoration: BoxDecoration(
                               color: badgeColor ?? PlayerTheme.accent,
                               shape: BoxShape.circle,
-                              boxShadow: [
-                                BoxShadow(
-                                  color: (badgeColor ?? PlayerTheme.accent)
-                                      .withValues(alpha: 0.8),
-                                  blurRadius: 4,
-                                  spreadRadius: 1,
-                                ),
-                              ],
                             ),
                           ),
                         ),
@@ -284,10 +252,8 @@ class PlayerIconButton extends StatelessWidget {
                       cornerRadius: borderRadius.clamp(0, size / 2),
                       customColor: active
                           ? (activeColor?.withValues(alpha: 0.35) ??
-                                PlayerTheme.accent.withValues(alpha: 0.35))
-                          : (highlighted
-                                ? tokens.textPrimary.withValues(alpha: 0.22)
-                                : tokens.textPrimary.withValues(alpha: 0.094)),
+                                tokens.fillStrong)
+                          : (highlighted ? tokens.fillHover : tokens.fill),
                     );
 
                     buttonBody = RepaintBoundary(
@@ -328,15 +294,7 @@ class PlayerIconButton extends StatelessWidget {
                   // ring is what every other card in the app answers with. A
                   // device pass found these buttons were the last controls in the
                   // app answering focus with the wash alone.
-                  final Widget ringed = CardFocusRing(
-                    focused: state.focused,
-                    // The ring has to hug the shape underneath, which is this
-                    // button's own radius - a pill at the default
-                    // `ZplayRadius.full`, a rounded square where a call site asks
-                    // for one.
-                    radius: BorderRadius.circular(borderRadius),
-                    child: button,
-                  );
+                  final Widget ringed = button;
 
                   if (tooltip != null) {
                     return Tooltip(
@@ -344,8 +302,9 @@ class PlayerIconButton extends StatelessWidget {
                       waitDuration: const Duration(milliseconds: 400),
                       decoration: BoxDecoration(
                         color: PlayerTheme.elevated,
-                        borderRadius: BorderRadius.circular(ZplayRadius.sm),
-                        border: Border.all(color: PlayerTheme.edgeSoft),
+                        borderRadius: BorderRadius.circular(
+                          ZplayLookRadius.chip,
+                        ),
                       ),
                       textStyle: ZplayType.bodySmall.toStyle(
                         color: tokens.textPrimary,
@@ -384,6 +343,7 @@ class PlayerToggleChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final tokens = context.tokens;
     return FocusableCard(
       onTap: onClick,
       enabled: !disabled,
@@ -394,12 +354,8 @@ class PlayerToggleChip extends StatelessWidget {
           height: 28,
           padding: const EdgeInsets.symmetric(horizontal: 10),
           decoration: BoxDecoration(
-            color: active ? PlayerTheme.raised : Colors.transparent,
-            borderRadius: ZplayRadius.fullAll,
-            border: Border.all(
-              color: active ? PlayerTheme.edge : Colors.transparent,
-              width: 1,
-            ),
+            color: active ? tokens.fillStrong : tokens.fill,
+            borderRadius: BorderRadius.circular(ZplayLookRadius.chip),
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
@@ -438,7 +394,7 @@ class PlayerToggleChip extends StatelessWidget {
 /// *traversable* — but a bare one draws nothing on focus, because its only
 /// highlight is the hover wash. That is the defect this file's siblings already
 /// avoid: every transport button is a [FocusableCard], which raises
-/// `onShowFocusHighlight` and paints [CardFocusRing]. The player's lists were
+/// `onShowFocusHighlight` and paints the focus ring. The player's lists were
 /// converted piecemeal and ~30 rows, season tabs, menu options and the skip
 /// button stayed bare, so a D-pad could reach them and nothing changed on
 /// screen — read as "navigation is broken" from the couch.
@@ -453,7 +409,7 @@ class PlayerToggleChip extends StatelessWidget {
 ///
 /// [enabled] mirrors `InkWell.enabled`; a disabled row stays focusable but inert,
 /// matching the player's other rows.
-class FocusableInkWell extends StatefulWidget {
+class FocusableInkWell extends StatelessWidget {
   const FocusableInkWell({
     super.key,
     required this.child,
@@ -462,6 +418,8 @@ class FocusableInkWell extends StatefulWidget {
     this.hoverColor,
     this.splashColor,
     this.enabled = true,
+    this.focusNode,
+    this.autofocus = false,
   });
 
   final Widget child;
@@ -471,54 +429,29 @@ class FocusableInkWell extends StatefulWidget {
   final Color? splashColor;
   final bool enabled;
 
-  @override
-  State<FocusableInkWell> createState() => _FocusableInkWellState();
-}
-
-class _FocusableInkWellState extends State<FocusableInkWell> {
-  late final FocusNode _node = FocusNode(debugLabel: 'PlayerFocusableInkWell');
-  bool _focused = false;
-
-  @override
-  void dispose() {
-    _node.dispose();
-    super.dispose();
-  }
-
-  void _set(void Function() change) {
-    if (mounted) setState(change);
-  }
+  /// To move focus here from code (the play button, the HUD's entry).
+  final FocusNode? focusNode;
+  final bool autofocus;
 
   @override
   Widget build(BuildContext context) {
-    final radius = widget.borderRadius ?? ZplayRadius.fullAll;
-    return FocusableActionDetector(
-      focusNode: _node,
-      enabled: widget.enabled,
-      onShowFocusHighlight: (value) {
-        if (_focused != value) _set(() => _focused = value);
-      },
-      actions: <Type, Action<Intent>>{
-        ActivateIntent: CallbackAction<ActivateIntent>(
-          onInvoke: (_) {
-            if (widget.enabled) widget.onTap?.call();
-            return null;
-          },
-        ),
-      },
-      child: CardFocusRing(
-        focused: _focused && widget.enabled,
-        radius: radius,
-        child: Material(
-          color: Colors.transparent,
-          child: InkWell(
-            borderRadius: widget.borderRadius,
-            hoverColor: widget.hoverColor,
-            splashColor: widget.splashColor,
-            canRequestFocus: false,
-            onTap: widget.enabled ? widget.onTap : null,
-            child: widget.child,
-          ),
+    final radius = borderRadius ?? ZplayRadius.fullAll;
+    // One control of the root D-pad layer: it draws the ring, takes OK and the arrows. A disabled
+    // row stays a focus stop but does nothing, like the player's other rows.
+    return FocusableCard(
+      focusNode: focusNode,
+      autofocus: autofocus,
+      focusRadius: radius.topLeft.x,
+      onTap: enabled ? onTap : () {},
+      builder: (context, _) => Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: borderRadius,
+          hoverColor: hoverColor,
+          splashColor: splashColor,
+          canRequestFocus: false,
+          onTap: enabled ? onTap : null,
+          child: child,
         ),
       ),
     );

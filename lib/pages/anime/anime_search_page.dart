@@ -279,7 +279,11 @@ class _AnimeSearchPageState extends State<AnimeSearchPage> {
     final picked = await showModalBottomSheet<_PickResult<T>>(
       context: context,
       backgroundColor: tokens.surfaceOverlay,
-      shape: const RoundedRectangleBorder(borderRadius: ZplayRadius.sheetTop),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(
+          top: Radius.circular(ZplayLookRadius.sheet),
+        ),
+      ),
       isScrollControlled: true,
       builder: (ctx) {
         return DraggableScrollableSheet(
@@ -299,7 +303,7 @@ class _AnimeSearchPageState extends State<AnimeSearchPage> {
                 height: 4,
                 decoration: BoxDecoration(
                   color: tokens.textPrimary.withValues(alpha: 0.25),
-                  borderRadius: ZplayRadius.xsAll,
+                  borderRadius: BorderRadius.circular(ZplayLookRadius.tag),
                 ),
               ),
 
@@ -325,7 +329,7 @@ class _AnimeSearchPageState extends State<AnimeSearchPage> {
                   ],
                 ),
               ),
-              Divider(color: tokens.borderSubtle, height: 1),
+              Divider(color: tokens.fill, height: 1),
 
               // Options list. Each row is a [FocusableCard] so a remote can
               // reach it, with the app's single ring marking where it is; the
@@ -340,50 +344,47 @@ class _AnimeSearchPageState extends State<AnimeSearchPage> {
                     return FocusableCard(
                       onTap: () =>
                           Navigator.of(ctx).pop(_PickResult<T>(v, false)),
-                      builder: (context, state) => CardFocusRing(
-                        focused: state.focused,
-                        radius: ZplayRadius.smAll,
-                        child: Container(
-                          margin: const EdgeInsets.symmetric(
-                            horizontal: ZplaySpacing.s8,
-                            vertical: ZplaySpacing.s2,
-                          ),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: ZplaySpacing.s16,
-                            vertical: ZplaySpacing.s12,
-                          ),
-                          decoration: BoxDecoration(
-                            // Selection is data state, so it keeps its accent
-                            // wash; nothing draws a border box around it.
-                            color: selected ? tokens.accentSubtle : null,
-                            borderRadius: ZplayRadius.smAll,
-                          ),
-                          child: Row(
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  label(v),
-                                  style: ZplayType.subtitle
-                                      .copyWith(
-                                        weight: selected
-                                            ? FontWeight.w800
-                                            : FontWeight.w500,
-                                      )
-                                      .toStyle(
-                                        color: selected
-                                            ? tokens.accent
-                                            : tokens.textPrimary,
-                                      ),
-                                ),
+                      builder: (context, state) => Container(
+                        margin: const EdgeInsets.symmetric(
+                          horizontal: ZplaySpacing.s8,
+                          vertical: ZplaySpacing.s2,
+                        ),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: ZplaySpacing.s16,
+                          vertical: ZplaySpacing.s12,
+                        ),
+                        decoration: BoxDecoration(
+                          // Selection is data state, so it keeps its accent
+                          // wash; nothing draws a border box around it.
+                          color: selected ? tokens.accentSubtle : null,
+                          borderRadius:
+                              BorderRadius.circular(ZplayLookRadius.control),
+                        ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                label(v),
+                                style: ZplayType.subtitle
+                                    .copyWith(
+                                      weight: selected
+                                          ? FontWeight.w800
+                                          : FontWeight.w500,
+                                    )
+                                    .toStyle(
+                                      color: selected
+                                          ? tokens.accent
+                                          : tokens.textPrimary,
+                                    ),
                               ),
-                              if (selected)
-                                Icon(
-                                  Icons.check_rounded,
-                                  color: tokens.accent,
-                                  size: 20,
-                                ),
-                            ],
-                          ),
+                            ),
+                            if (selected)
+                              Icon(
+                                Icons.check_rounded,
+                                color: tokens.accent,
+                                size: 20,
+                              ),
+                          ],
                         ),
                       ),
                     );
@@ -428,7 +429,7 @@ class _AnimeSearchPageState extends State<AnimeSearchPage> {
 
   /// The quiet body every header chip wears: one surface fill, no border and no
   /// state colour of its own. Data state is carried by the glyph and label the
-  /// caller puts inside it, focus by [CardFocusRing] alone — so nothing about a
+  /// caller puts inside it, focus by the focus ring alone — so nothing about a
   /// chip changes size or paints a second indicator when focus arrives.
   Widget _chipSurface(Widget child) {
     final tokens = context.tokens;
@@ -439,7 +440,7 @@ class _AnimeSearchPageState extends State<AnimeSearchPage> {
       ),
       decoration: BoxDecoration(
         color: tokens.surface,
-        borderRadius: ZplayRadius.smAll,
+        borderRadius: BorderRadius.circular(ZplayLookRadius.chip),
       ),
       child: child,
     );
@@ -457,11 +458,7 @@ class _AnimeSearchPageState extends State<AnimeSearchPage> {
   }) {
     return FocusableCard(
       onTap: onTap,
-      builder: (context, state) => CardFocusRing(
-        focused: state.focused,
-        radius: ZplayRadius.smAll,
-        child: _chipSurface(child),
-      ),
+      builder: (context, state) => _chipSurface(child),
     );
   }
 
@@ -606,12 +603,13 @@ class _AnimeSearchPageState extends State<AnimeSearchPage> {
                             child: Container(
                               height: 42,
                               decoration: BoxDecoration(
-                                // An input keeps a fill and its hairline; what
-                                // is gone is the opaque band that used to wrap
-                                // the whole bar.
-                                color: tokens.surface,
-                                borderRadius: ZplayRadius.smAll,
-                                border: Border.fromBorderSide(tokens.hairline),
+                                // An input keeps a fill, now tokenized; what is
+                                // gone is the opaque band that used to wrap the
+                                // whole bar and its hairline.
+                                color: tokens.fill,
+                                borderRadius: BorderRadius.circular(
+                                  ZplayLookRadius.control,
+                                ),
                               ),
                               child: TextField(
                                 controller: _searchController,

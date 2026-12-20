@@ -333,84 +333,79 @@ class _MangaDetailsPageState extends State<MangaDetailsPage> {
                   // user is aiming at.
                   child: FocusableCard(
                     onTap: () => _startReading(originalIndex),
-                    builder: (_, state) => CardFocusRing(
-                      focused: state.focused,
-                      radius: ZplayRadius.smAll,
-                      child: Container(
-                        height: 56,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: ZplaySpacing.s12,
+                    builder: (_, state) => Container(
+                      height: 56,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: ZplaySpacing.s12,
+                      ),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(
+                          ZplayLookRadius.control,
                         ),
-                        decoration: BoxDecoration(
-                          borderRadius: ZplayRadius.smAll,
-                          color: isCurrent
-                              ? tokens.accentSubtle
-                              : (state.hovered
-                                  ? tokens.textPrimary.withValues(
-                                      alpha: ZplayOpacity.overlayHover)
-                                  : null),
-                        ),
-                        child: Row(
-                          children: [
-                            // The number keeps its circle: that fill is the
-                            // chapter's own content, not chrome around it.
-                            Container(
-                              width: 38,
-                              height: 38,
-                              decoration: BoxDecoration(
-                                color: isCurrent
-                                    ? tokens.accentSubtle
-                                    : tokens.borderSubtle,
-                                shape: BoxShape.circle,
-                              ),
-                              child: Center(
-                                child: Text(
-                                  chapter.number > 0
-                                      ? chapter.number.toStringAsFixed(
-                                          chapter.number.truncateToDouble() ==
-                                                  chapter.number
-                                              ? 0
-                                              : 1)
-                                      : '#',
-                                  style: ZplayType.caption
-                                      .copyWith(weight: FontWeight.w700)
-                                      .toStyle(color: tokens.textPrimary),
-                                ),
-                              ),
+                        color: isCurrent
+                            ? tokens.accentSubtle
+                            : (state.hovered ? tokens.fillHover : null),
+                      ),
+                      child: Row(
+                        children: [
+                          // The number keeps its circle: that fill is the
+                          // chapter's own content, not chrome around it.
+                          Container(
+                            width: 38,
+                            height: 38,
+                            decoration: BoxDecoration(
+                              color: isCurrent
+                                  ? tokens.accentSubtle
+                                  : tokens.fill,
+                              shape: BoxShape.circle,
                             ),
-                            const SizedBox(width: ZplaySpacing.s12),
-                            Expanded(
+                            child: Center(
                               child: Text(
-                                (chapter.name.isNotEmpty &&
-                                        chapter.name.toLowerCase() != 'last read')
-                                    ? chapter.name
-                                    : (chapter.number > 0
-                                        ? 'Chapter ${chapter.number.toStringAsFixed(chapter.number.truncateToDouble() == chapter.number ? 0 : 1)}'
-                                        : 'Chapter'),
-                                style: ZplayType.label
-                                    .copyWith(
-                                      size: isDesktop ? 14.5 : 13.5,
-                                      weight: isCurrent
-                                          ? FontWeight.w700
-                                          : FontWeight.w500,
-                                    )
-                                    .toStyle(
-                                      color: isRead
-                                          ? tokens.textSecondary
-                                          : tokens.textPrimary,
-                                    ),
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
+                                chapter.number > 0
+                                    ? chapter.number.toStringAsFixed(
+                                        chapter.number.truncateToDouble() ==
+                                                chapter.number
+                                            ? 0
+                                            : 1)
+                                    : '#',
+                                style: ZplayType.caption
+                                    .copyWith(weight: FontWeight.w700)
+                                    .toStyle(color: tokens.textPrimary),
                               ),
                             ),
-                            const SizedBox(width: ZplaySpacing.s8),
-                            Icon(
-                              Icons.chevron_right_rounded,
-                              color: tokens.textMuted,
-                              size: 20,
+                          ),
+                          const SizedBox(width: ZplaySpacing.s12),
+                          Expanded(
+                            child: Text(
+                              (chapter.name.isNotEmpty &&
+                                      chapter.name.toLowerCase() != 'last read')
+                                  ? chapter.name
+                                  : (chapter.number > 0
+                                      ? 'Chapter ${chapter.number.toStringAsFixed(chapter.number.truncateToDouble() == chapter.number ? 0 : 1)}'
+                                      : 'Chapter'),
+                              style: ZplayType.label
+                                  .copyWith(
+                                    size: isDesktop ? 14.5 : 13.5,
+                                    weight: isCurrent
+                                        ? FontWeight.w700
+                                        : FontWeight.w500,
+                                  )
+                                  .toStyle(
+                                    color: isRead
+                                        ? tokens.textSecondary
+                                        : tokens.textPrimary,
+                                  ),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
                             ),
-                          ],
-                        ),
+                          ),
+                          const SizedBox(width: ZplaySpacing.s8),
+                          Icon(
+                            Icons.chevron_right_rounded,
+                            color: tokens.textMuted,
+                            size: 20,
+                          ),
+                        ],
                       ),
                     ),
                   ),
@@ -503,18 +498,18 @@ class _MangaDetailsPageState extends State<MangaDetailsPage> {
         // but it sits on the page surface rather than a white wash, and only
         // focus spends the accent.
         filled: true,
-        fillColor: tokens.surface,
+        fillColor: tokens.fill,
         contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 0),
         border: OutlineInputBorder(
-          borderRadius: ZplayRadius.mdAll,
-          borderSide: tokens.hairline,
+          borderRadius: BorderRadius.circular(ZplayLookRadius.control),
+          borderSide: BorderSide.none,
         ),
         enabledBorder: OutlineInputBorder(
-          borderRadius: ZplayRadius.mdAll,
-          borderSide: tokens.hairline,
+          borderRadius: BorderRadius.circular(ZplayLookRadius.control),
+          borderSide: BorderSide.none,
         ),
         focusedBorder: OutlineInputBorder(
-          borderRadius: ZplayRadius.mdAll,
+          borderRadius: BorderRadius.circular(ZplayLookRadius.control),
           borderSide: BorderSide(color: tokens.accent, width: 1.5),
         ),
       ),
@@ -536,7 +531,7 @@ class _MangaDetailsPageState extends State<MangaDetailsPage> {
         // the hero art behind it already supplies, and the last drop shadow on
         // the page outside the glyph one.
         ClipRRect(
-          borderRadius: ZplayRadius.mdAll,
+          borderRadius: ZplayRadius.cardAll,
           child: CachedNetworkImage(
             imageUrl: coverUrl,
             cacheManager: AppImageCache.manager,
@@ -613,7 +608,7 @@ class _MangaDetailsPageState extends State<MangaDetailsPage> {
         // a page whose every other edge is carried by spacing.
         Center(
           child: ClipRRect(
-            borderRadius: ZplayRadius.mdAll,
+            borderRadius: ZplayRadius.cardAll,
             child: CachedNetworkImage(
               imageUrl: coverUrl,
               cacheManager: AppImageCache.manager,
@@ -785,7 +780,7 @@ class _MangaDetailsPageState extends State<MangaDetailsPage> {
 /// Each of these was an `IconButton` - the back affordance, the two pagination
 /// chevrons, the search field's clear - and Material draws its own grey focus
 /// wash over a focused one. Two indicators for one state, and the second was not
-/// the app's. The ring is [CardFocusRing] now, the same 3 dp accent border every
+/// the app's. The ring is the focus ring now, the same 3 dp accent border every
 /// card in the app wears, and there is no resting fill or border: these sit on
 /// the artwork, not in a box.
 ///
@@ -838,19 +833,15 @@ class _ChromeGlyphAction extends StatelessWidget {
     return FocusableCard(
       enabled: onTap != null,
       onTap: onTap,
-      builder: (_, state) => CardFocusRing(
-        focused: state.focused,
-        radius: ZplayRadius.smAll,
-        child: SizedBox(
-          width: tapTarget,
-          height: tapTarget,
-          child: Icon(
-            icon,
-            size: iconSize,
-            semanticLabel: semanticLabel,
-            color: state.highlighted && onTap != null ? tokens.textPrimary : resting,
-            shadows: overArt ? const [_shadow] : null,
-          ),
+      builder: (_, state) => SizedBox(
+        width: tapTarget,
+        height: tapTarget,
+        child: Icon(
+          icon,
+          size: iconSize,
+          semanticLabel: semanticLabel,
+          color: state.highlighted && onTap != null ? tokens.textPrimary : resting,
+          shadows: overArt ? const [_shadow] : null,
         ),
       ),
     );

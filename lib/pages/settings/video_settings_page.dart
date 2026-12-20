@@ -32,7 +32,7 @@ class _VideoSettingsPageState extends State<VideoSettingsPage> {
                   height: 48,
                   decoration: BoxDecoration(
                     color: tokens.accentSubtle,
-                    borderRadius: ZplayRadius.mdAll,
+                    borderRadius: BorderRadius.circular(ZplayLookRadius.control),
                   ),
                   child: Icon(
                     Icons.auto_awesome_rounded,
@@ -239,7 +239,7 @@ class _VideoSettingsPageState extends State<VideoSettingsPage> {
                   color: tokens.accent.withValues(
                     alpha: ZplayOpacity.overlayHover,
                   ),
-                  borderRadius: ZplayRadius.xsAll,
+                  borderRadius: BorderRadius.circular(ZplayLookRadius.tag),
                 ),
                 child: Text(
                   'All Platforms',
@@ -313,7 +313,7 @@ class _VideoSettingsPageState extends State<VideoSettingsPage> {
                   color: tokens.accent.withValues(
                     alpha: ZplayOpacity.overlayHover,
                   ),
-                  borderRadius: ZplayRadius.xsAll,
+                  borderRadius: BorderRadius.circular(ZplayLookRadius.tag),
                 ),
                 child: Text(
                   ExoPlayerEngine.isSupported ? 'Android' : 'mpv only',
@@ -374,7 +374,7 @@ class _VideoSettingsPageState extends State<VideoSettingsPage> {
                   color: autoRecover
                       ? tokens.accentSubtle
                       : Colors.transparent,
-                  borderRadius: ZplayRadius.mdAll,
+                  borderRadius: BorderRadius.circular(ZplayLookRadius.card),
                   border: Border.all(
                     color: autoRecover
                         ? tokens.accent
@@ -392,8 +392,10 @@ class _VideoSettingsPageState extends State<VideoSettingsPage> {
                             ? tokens.accent.withValues(
                                 alpha: ZplayOpacity.overlayHover,
                               )
-                            : tokens.borderSubtle,
-                        borderRadius: ZplayRadius.smAll,
+                            : tokens.fill,
+                        borderRadius: BorderRadius.circular(
+                          ZplayLookRadius.chip,
+                        ),
                       ),
                       child: Icon(
                         Icons.shield_rounded,
@@ -427,7 +429,9 @@ class _VideoSettingsPageState extends State<VideoSettingsPage> {
                                   color: tokens.success.withValues(
                                     alpha: ZplayOpacity.borderStrong,
                                   ),
-                                  borderRadius: ZplayRadius.smAll,
+                                  borderRadius: BorderRadius.circular(
+                                    ZplayLookRadius.tag,
+                                  ),
                                 ),
                                 child: Text(
                                   'Active Watchdog',
@@ -480,7 +484,7 @@ class _VideoSettingsPageState extends State<VideoSettingsPage> {
                   color: tokens.accent.withValues(
                     alpha: ZplayOpacity.overlayHover,
                   ),
-                  borderRadius: ZplayRadius.xsAll,
+                  borderRadius: BorderRadius.circular(ZplayLookRadius.tag),
                 ),
                 child: Text(
                   'Android',
@@ -499,7 +503,7 @@ class _VideoSettingsPageState extends State<VideoSettingsPage> {
                   color: isSurface
                       ? tokens.accentSubtle
                       : Colors.transparent,
-                  borderRadius: ZplayRadius.mdAll,
+                  borderRadius: BorderRadius.circular(ZplayLookRadius.card),
                   border: Border.all(
                     color: isSurface ? tokens.accent : Colors.transparent,
                     width: isSurface ? 1.5 : 1.0,
@@ -515,8 +519,10 @@ class _VideoSettingsPageState extends State<VideoSettingsPage> {
                             ? tokens.accent.withValues(
                                 alpha: ZplayOpacity.overlayHover,
                               )
-                            : tokens.borderSubtle,
-                        borderRadius: ZplayRadius.smAll,
+                            : tokens.fill,
+                        borderRadius: BorderRadius.circular(
+                          ZplayLookRadius.chip,
+                        ),
                       ),
                       child: Icon(
                         Icons.layers_rounded,
@@ -555,7 +561,9 @@ class _VideoSettingsPageState extends State<VideoSettingsPage> {
                                             alpha:
                                                 ZplayOpacity.borderStrong,
                                           ),
-                                  borderRadius: ZplayRadius.smAll,
+                                  borderRadius: BorderRadius.circular(
+                                    ZplayLookRadius.tag,
+                                  ),
                                 ),
                                 child: Text(
                                   isSurface
@@ -613,13 +621,13 @@ class _VideoSettingsPageState extends State<VideoSettingsPage> {
     final tokens = context.tokens;
     return InkWell(
       onTap: onTap,
-      borderRadius: ZplayRadius.mdAll,
+      borderRadius: BorderRadius.circular(ZplayLookRadius.card),
       child: AnimatedContainer(
         duration: ZplayMotion.base,
         padding: const EdgeInsets.all(16),
         decoration: BoxDecoration(
           color: isSelected ? tokens.accentSubtle : Colors.transparent,
-          borderRadius: ZplayRadius.mdAll,
+          borderRadius: BorderRadius.circular(ZplayLookRadius.card),
           border: Border.all(
             color: isSelected ? tokens.accent : Colors.transparent,
             width: isSelected ? 1.5 : 1.0,
@@ -633,8 +641,8 @@ class _VideoSettingsPageState extends State<VideoSettingsPage> {
               decoration: BoxDecoration(
                 color: isSelected
                     ? tokens.accent.withValues(alpha: ZplayOpacity.overlayHover)
-                    : tokens.borderSubtle,
-                borderRadius: ZplayRadius.smAll,
+                    : tokens.fill,
+                borderRadius: BorderRadius.circular(ZplayLookRadius.chip),
               ),
               child: Icon(
                 icon,
@@ -666,7 +674,9 @@ class _VideoSettingsPageState extends State<VideoSettingsPage> {
                           color: tagColor.withValues(
                             alpha: ZplayOpacity.borderStrong,
                           ),
-                          borderRadius: ZplayRadius.smAll,
+                          borderRadius: BorderRadius.circular(
+                            ZplayLookRadius.tag,
+                          ),
                         ),
                         child: Text(
                           tag,
@@ -724,113 +734,111 @@ class _VideoSettingsPageState extends State<VideoSettingsPage> {
     return FocusableCard(
       onTap: () => onSelect(option),
       builder: (context, state) {
-        return CardFocusRing(
-          focused: state.focused,
-          radius: ZplayRadius.mdAll,
-          child: AnimatedContainer(
-            duration: ZplayMotion.base,
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: isSelected || state.highlighted
-                  ? tokens.accentSubtle
-                  : Colors.transparent,
-              borderRadius: ZplayRadius.mdAll,
-              border: Border.all(
-                color: isSelected ? tokens.accent : Colors.transparent,
-                width: isSelected ? 1.5 : 1.0,
-              ),
+        return AnimatedContainer(
+          duration: ZplayMotion.base,
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: isSelected || state.highlighted
+                ? tokens.accentSubtle
+                : Colors.transparent,
+            borderRadius: BorderRadius.circular(ZplayLookRadius.card),
+            border: Border.all(
+              color: isSelected ? tokens.accent : Colors.transparent,
+              width: isSelected ? 1.5 : 1.0,
             ),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: isSelected
-                        ? tokens.accent.withValues(
-                            alpha: ZplayOpacity.overlayHover,
-                          )
-                        : tokens.borderSubtle,
-                    borderRadius: ZplayRadius.smAll,
-                  ),
-                  child: Icon(
-                    icon,
-                    color: isSelected ? tokens.accent : tokens.textEmphasis,
-                    size: 22,
-                  ),
-                ),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              title,
-                              style: ZplayType.subtitle.toStyle(
-                                color: tokens.textPrimary,
-                              ),
-                            ),
-                          ),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 3,
-                            ),
-                            decoration: BoxDecoration(
-                              color: badgeColor.withValues(
-                                alpha: ZplayOpacity.borderStrong,
-                              ),
-                              borderRadius: ZplayRadius.smAll,
-                            ),
-                            child: Text(
-                              badgeText,
-                              style: ZplayType.caption.toStyle(
-                                color: badgeColor,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 5),
-                      Text(
-                        subtitle,
-                        style: ZplayType.bodySmall.toStyle(
-                          color: tokens.textSecondary,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Container(
-                  width: 20,
-                  height: 20,
-                  margin: const EdgeInsets.only(top: 2),
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    border: Border.all(
-                      color: isSelected ? tokens.accent : tokens.textDisabled,
-                      width: 2,
-                    ),
-                  ),
-                  child: isSelected
-                      ? Center(
-                          child: Container(
-                            width: 10,
-                            height: 10,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: tokens.accent,
-                            ),
-                          ),
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: isSelected
+                      ? tokens.accent.withValues(
+                          alpha: ZplayOpacity.overlayHover,
                         )
-                      : null,
+                      : tokens.fill,
+                  borderRadius: BorderRadius.circular(ZplayLookRadius.chip),
                 ),
-              ],
-            ),
+                child: Icon(
+                  icon,
+                  color: isSelected ? tokens.accent : tokens.textEmphasis,
+                  size: 22,
+                ),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            title,
+                            style: ZplayType.subtitle.toStyle(
+                              color: tokens.textPrimary,
+                            ),
+                          ),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: badgeColor.withValues(
+                              alpha: ZplayOpacity.borderStrong,
+                            ),
+                            borderRadius: BorderRadius.circular(
+                              ZplayLookRadius.tag,
+                            ),
+                          ),
+                          child: Text(
+                            badgeText,
+                            style: ZplayType.caption.toStyle(
+                              color: badgeColor,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 5),
+                    Text(
+                      subtitle,
+                      style: ZplayType.bodySmall.toStyle(
+                        color: tokens.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Container(
+                width: 20,
+                height: 20,
+                margin: const EdgeInsets.only(top: 2),
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: isSelected ? tokens.accent : tokens.textDisabled,
+                    width: 2,
+                  ),
+                ),
+                child: isSelected
+                    ? Center(
+                        child: Container(
+                          width: 10,
+                          height: 10,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: tokens.accent,
+                          ),
+                        ),
+                      )
+                    : null,
+              ),
+            ],
           ),
         );
       },

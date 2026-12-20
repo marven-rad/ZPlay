@@ -58,14 +58,9 @@ class ZplaySheet extends StatelessWidget {
       constraints: BoxConstraints(maxHeight: screenHeight * maxHeightFactor),
       decoration: BoxDecoration(
         color: tokens.surfaceRaised,
-        borderRadius: ZplayRadius.sheetTop,
-        boxShadow: const [
-          BoxShadow(
-            color: Colors.black54,
-            blurRadius: 32,
-            offset: Offset(0, -8),
-          ),
-        ],
+        borderRadius: const BorderRadius.vertical(
+          top: Radius.circular(ZplayLookRadius.sheet),
+        ),
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -130,20 +125,23 @@ class _DragHandle extends StatelessWidget {
   const _DragHandle();
 
   @override
-  Widget build(BuildContext context) => Center(
-    child: Container(
-      margin: const EdgeInsets.only(
-        top: ZplaySpacing.s12,
-        bottom: ZplaySpacing.s8,
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    return Center(
+      child: Container(
+        margin: const EdgeInsets.only(
+          top: ZplaySpacing.s12,
+          bottom: ZplaySpacing.s8,
+        ),
+        width: 40,
+        height: 4,
+        decoration: BoxDecoration(
+          color: tokens.fillStrong,
+          borderRadius: BorderRadius.circular(ZplayLookRadius.tag),
+        ),
       ),
-      width: 40,
-      height: 4,
-      decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.24),
-        borderRadius: BorderRadius.circular(2),
-      ),
-    ),
-  );
+    );
+  }
 }
 
 /// One row in a sheet.
@@ -177,87 +175,85 @@ class ZplaySheetItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = ZplayTokens.of(context);
-    const radius = ZplayRadius.smAll;
+    const radius = BorderRadius.all(
+      Radius.circular(ZplayLookRadius.control),
+    );
 
     return FocusableCard(
       onTap: onTap,
       enabled: onTap != null,
-      builder: (context, state) => CardFocusRing(
-        focused: state.focused,
-        radius: radius,
-        child: AnimatedContainer(
-          duration: ZplayMotion.fast,
-          curve: ZplayMotion.standard,
-          constraints: const BoxConstraints(minHeight: minHeight),
-          margin: const EdgeInsets.symmetric(
-            horizontal: ZplaySpacing.s8,
-            vertical: ZplaySpacing.s2,
-          ),
-          decoration: BoxDecoration(
-            borderRadius: radius,
-            color: state.highlighted && !selected
-                ? Colors.white.withValues(alpha: 0.06)
-                : Colors.transparent,
-          ),
-          child: Row(
-            children: [
-              // Inset accent bar marks the current choice without filling the
-              // row. Width is constant so the text does not shift when it
-              // appears.
-              Container(
-                width: 3,
-                height: selected ? 24 : 0,
-                margin: const EdgeInsets.symmetric(horizontal: ZplaySpacing.s8),
-                decoration: BoxDecoration(
-                  color: tokens.accent,
-                  borderRadius: BorderRadius.circular(2),
-                ),
+      builder: (context, state) => AnimatedContainer(
+        duration: ZplayMotion.fast,
+        curve: ZplayMotion.standard,
+        constraints: const BoxConstraints(minHeight: minHeight),
+        margin: const EdgeInsets.symmetric(
+          horizontal: ZplaySpacing.s8,
+          vertical: ZplaySpacing.s2,
+        ),
+        decoration: BoxDecoration(
+          borderRadius: radius,
+          color: state.highlighted && !selected
+              ? tokens.fill
+              : Colors.transparent,
+        ),
+        child: Row(
+          children: [
+            // Inset accent bar marks the current choice without filling the
+            // row. Width is constant so the text does not shift when it
+            // appears.
+            Container(
+              width: 3,
+              height: selected ? 24 : 0,
+              margin: const EdgeInsets.symmetric(horizontal: ZplaySpacing.s8),
+              decoration: BoxDecoration(
+                color: tokens.accent,
+                borderRadius: BorderRadius.circular(ZplayLookRadius.chip),
               ),
-              if (leading != null) ...[
-                leading!,
-                const SizedBox(width: ZplaySpacing.s12),
-              ],
-              Expanded(
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
+            ),
+            if (leading != null) ...[
+              leading!,
+              const SizedBox(width: ZplaySpacing.s12),
+            ],
+            Expanded(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: ZplayType.subtitle.toStyle(
+                      color: selected ? tokens.accent : tokens.textPrimary,
+                    ),
+                  ),
+                  if (subtitle != null) ...[
+                    const SizedBox(height: ZplaySpacing.s2),
                     Text(
-                      title,
+                      subtitle!,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: ZplayType.subtitle.toStyle(
-                        color: selected ? tokens.accent : tokens.textPrimary,
+                      style: ZplayType.caption.toStyle(
+                        color: tokens.textMuted,
                       ),
                     ),
-                    if (subtitle != null) ...[
-                      const SizedBox(height: ZplaySpacing.s2),
-                      Text(
-                        subtitle!,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: ZplayType.caption.toStyle(
-                          color: tokens.textMuted,
-                        ),
-                      ),
-                    ],
                   ],
+                ],
+              ),
+            ),
+            if (trailing != null) trailing!,
+            if (selected)
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: ZplaySpacing.s12,
+                ),
+                child: Icon(
+                  Icons.check_rounded,
+                  size: 20,
+                  color: tokens.accent,
                 ),
               ),
-              if (trailing != null) trailing!,
-              if (selected)
-                Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: ZplaySpacing.s12,
-                  ),
-                  child: Icon(
-                    Icons.check_rounded,
-                    size: 20,
-                    color: tokens.accent,
-                  ),
-                ),
-            ],
-          ),
+          ],
         ),
       ),
     );

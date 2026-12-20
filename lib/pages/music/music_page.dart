@@ -359,8 +359,7 @@ class _MusicPageState extends State<MusicPage> {
       builder: (ctx) => AlertDialog(
         backgroundColor: tokens.surfaceOverlay,
         shape: RoundedRectangleBorder(
-          borderRadius: ZplayRadius.lgAll,
-          side: BorderSide(color: tokens.accent.withValues(alpha: 0.3)),
+          borderRadius: BorderRadius.circular(ZplayLookRadius.panel),
         ),
         title: Row(
           children: [
@@ -380,7 +379,7 @@ class _MusicPageState extends State<MusicPage> {
               Row(
                 children: [
                   ClipRRect(
-                    borderRadius: ZplayRadius.smAll,
+                    borderRadius: BorderRadius.circular(ZplayLookRadius.chip),
                     child: CachedNetworkImage(
                       imageUrl: initialTrack.coverUrl,
                       cacheManager: AppImageCache.manager,
@@ -426,13 +425,15 @@ class _MusicPageState extends State<MusicPage> {
                 hintText: 'Enter playlist title...',
                 hintStyle: ZplayType.body.toStyle(color: tokens.textMuted),
                 filled: true,
-                fillColor: tokens.surface,
+                fillColor: tokens.fill,
                 border: const OutlineInputBorder(
-                  borderRadius: ZplayRadius.smAll,
+                  borderRadius: BorderRadius.all(
+                    Radius.circular(ZplayLookRadius.control),
+                  ),
                   borderSide: BorderSide.none,
                 ),
                 focusedBorder: OutlineInputBorder(
-                  borderRadius: ZplayRadius.smAll,
+                  borderRadius: BorderRadius.circular(ZplayLookRadius.control),
                   borderSide: BorderSide(color: tokens.accent),
                 ),
               ),
@@ -480,7 +481,7 @@ class _MusicPageState extends State<MusicPage> {
             margin: const EdgeInsets.all(ZplaySpacing.s16),
             decoration: BoxDecoration(
               color: tokens.surfaceOverlay.withValues(alpha: 0.95),
-              borderRadius: ZplayRadius.xlAll,
+              borderRadius: BorderRadius.circular(ZplayLookRadius.sheet),
             ),
             padding: const EdgeInsets.all(ZplaySpacing.s20),
             child: Column(
@@ -490,7 +491,7 @@ class _MusicPageState extends State<MusicPage> {
                 Row(
                   children: [
                     ClipRRect(
-                      borderRadius: ZplayRadius.smAll,
+                      borderRadius: BorderRadius.circular(ZplayLookRadius.chip),
                       child: CachedNetworkImage(
                         imageUrl: track.coverUrl,
                         cacheManager: AppImageCache.manager,
@@ -559,7 +560,7 @@ class _MusicPageState extends State<MusicPage> {
                           );
                         }
                       },
-                      borderRadius: ZplayRadius.mdAll,
+                      borderRadius: BorderRadius.circular(ZplayLookRadius.control),
                       child: Container(
                         padding: const EdgeInsets.symmetric(
                           horizontal: ZplaySpacing.s12,
@@ -574,7 +575,8 @@ class _MusicPageState extends State<MusicPage> {
                                   alpha: ZplayOpacity.overlayHover,
                                 )
                               : tokens.surfaceRaised,
-                          borderRadius: ZplayRadius.mdAll,
+                          borderRadius:
+                              BorderRadius.circular(ZplayLookRadius.control),
                         ),
                         child: Row(
                           children: [
@@ -682,7 +684,8 @@ class _MusicPageState extends State<MusicPage> {
                           (t) => t.id == track.id,
                         );
                         return FocusableInkWell(
-                          borderRadius: ZplayRadius.mdAll,
+                          borderRadius:
+                              BorderRadius.circular(ZplayLookRadius.control),
                           onTap: () async {
                             if (inPlaylist) {
                               await _libraryService.removeTrackFromPlaylist(
@@ -706,7 +709,8 @@ class _MusicPageState extends State<MusicPage> {
                             ),
                             decoration: BoxDecoration(
                               color: tokens.surface,
-                              borderRadius: ZplayRadius.mdAll,
+                              borderRadius:
+                                  BorderRadius.circular(ZplayLookRadius.control),
                             ),
                             child: Row(
                               children: [
@@ -715,7 +719,8 @@ class _MusicPageState extends State<MusicPage> {
                                   height: 44,
                                   decoration: BoxDecoration(
                                     color: tokens.accentSubtle,
-                                    borderRadius: ZplayRadius.smAll,
+                                    borderRadius:
+                                        BorderRadius.circular(ZplayLookRadius.tag),
                                   ),
                                   child: Icon(
                                     Icons.music_note_rounded,
@@ -803,10 +808,25 @@ class _MusicPageState extends State<MusicPage> {
   Widget build(BuildContext context) {
     final tokens = context.tokens;
 
-    return KeyboardListener(
+    return Focus(
       focusNode: _keyboardFocusNode,
       autofocus: true,
-      onKeyEvent: _handleKeyEvent,
+      // Escape that closed an overlay is this page's; one with nothing open goes on to the shell.
+      onKeyEvent: (node, event) {
+        final overlayOpen = _isPlayerExpanded ||
+            _showQueueDrawer ||
+            _showLyricsDrawer ||
+            _showShortcutsModal ||
+            _showDownloadsModal ||
+            _activeArtistModal != null ||
+            _activeAlbumModal != null ||
+            _activeCuratedPlaylistModal != null ||
+            _activeUserPlaylistModal != null;
+        _handleKeyEvent(event);
+        return overlayOpen && event is KeyDownEvent && event.logicalKey == LogicalKeyboardKey.escape
+            ? KeyEventResult.handled
+            : KeyEventResult.ignored;
+      },
       child: Scaffold(
         backgroundColor: tokens.bg,
         body: Stack(
@@ -999,14 +1019,7 @@ class _MusicPageState extends State<MusicPage> {
                     ),
                     decoration: BoxDecoration(
                       color: tokens.accent,
-                      borderRadius: ZplayRadius.lgAll,
-                      boxShadow: [
-                        BoxShadow(
-                          color: tokens.accent.withValues(alpha: 0.4),
-                          blurRadius: 16,
-                          offset: const Offset(0, 4),
-                        ),
-                      ],
+                      borderRadius: BorderRadius.circular(ZplayLookRadius.control),
                     ),
                     child: Text(
                       _toastMessage!,
@@ -1391,22 +1404,18 @@ class _MusicPageState extends State<MusicPage> {
                   scale: state.pressed ? 0.98 : (state.hovered ? 1.04 : 1.0),
                   duration: ZplayMotion.fast,
                   curve: ZplayMotion.standard,
-                  child: CardFocusRing(
-                    focused: state.focused,
-                    radius: ZplayRadius.mdAll,
-                    child: Container(
-                      decoration: BoxDecoration(
-                        color: tokens.surface,
-                        borderRadius: ZplayRadius.mdAll,
-                      ),
-                      padding: const EdgeInsets.all(ZplaySpacing.s16),
-                      child: Align(
-                        alignment: Alignment.bottomLeft,
-                        child: Text(
-                          g['title'] as String,
-                          style: ZplayType.title.toStyle(
-                            color: tokens.textPrimary,
-                          ),
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: tokens.surface,
+                      borderRadius: BorderRadius.circular(ZplayLookRadius.card),
+                    ),
+                    padding: const EdgeInsets.all(ZplaySpacing.s16),
+                    child: Align(
+                      alignment: Alignment.bottomLeft,
+                      child: Text(
+                        g['title'] as String,
+                        style: ZplayType.title.toStyle(
+                          color: tokens.textPrimary,
                         ),
                       ),
                     ),
@@ -1461,41 +1470,37 @@ class _MusicPageState extends State<MusicPage> {
                   scale: state.pressed ? 0.98 : (state.hovered ? 1.04 : 1.0),
                   duration: ZplayMotion.fast,
                   curve: ZplayMotion.standard,
-                  child: CardFocusRing(
-                    focused: state.focused,
-                    radius: ZplayRadius.mdAll,
-                    child: Container(
-                      decoration: BoxDecoration(
-                        color: tokens.surface,
-                        borderRadius: ZplayRadius.mdAll,
-                      ),
-                      padding: const EdgeInsets.all(ZplaySpacing.s16),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Icon(
-                            Icons.radio_rounded,
-                            color: tokens.accent,
-                            size: 28,
-                          ),
-                          const SizedBox(height: ZplaySpacing.s4),
-                          // Flexible, because the grid fixes the tile's height at
-                          // `width / 1.5` and a three-line station name overflowed
-                          // the column by a few pixels. Two lines then ellipsise,
-                          // and the name stays bottom-aligned as it was.
-                          Flexible(
-                            child: Text(
-                              station['name'] as String,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: ZplayType.subtitle.toStyle(
-                                color: tokens.textPrimary,
-                              ),
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: tokens.surface,
+                      borderRadius: BorderRadius.circular(ZplayLookRadius.card),
+                    ),
+                    padding: const EdgeInsets.all(ZplaySpacing.s16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Icon(
+                          Icons.radio_rounded,
+                          color: tokens.accent,
+                          size: 28,
+                        ),
+                        const SizedBox(height: ZplaySpacing.s4),
+                        // Flexible, because the grid fixes the tile's height at
+                        // `width / 1.5` and a three-line station name overflowed
+                        // the column by a few pixels. Two lines then ellipsise,
+                        // and the name stays bottom-aligned as it was.
+                        Flexible(
+                          child: Text(
+                            station['name'] as String,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: ZplayType.subtitle.toStyle(
+                              color: tokens.textPrimary,
                             ),
                           ),
-                        ],
-                      ),
+                        ),
+                      ],
                     ),
                   ),
                 ),
@@ -1545,71 +1550,67 @@ class _MusicPageState extends State<MusicPage> {
               scale: state.pressed ? 0.98 : (state.hovered ? 1.02 : 1.0),
               duration: ZplayMotion.fast,
               curve: ZplayMotion.standard,
-              child: CardFocusRing(
-                focused: state.focused,
-                radius: ZplayRadius.lgAll,
-                child: PerformanceLiquidLens(
-                  style: PerformanceGlassStyles.menu,
-                  child: Container(
-                    height: 110,
-                    decoration: BoxDecoration(
-                      color: tokens.surface,
-                      borderRadius: ZplayRadius.lgAll,
-                    ),
-                    padding: const EdgeInsets.all(ZplaySpacing.s16),
-                    child: Row(
-                      children: [
+              child: PerformanceLiquidLens(
+                style: PerformanceGlassStyles.menu,
+                child: Container(
+                  height: 110,
+                  decoration: BoxDecoration(
+                    color: tokens.surface,
+                    borderRadius: BorderRadius.circular(ZplayLookRadius.card),
+                  ),
+                  padding: const EdgeInsets.all(ZplaySpacing.s16),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 52,
+                        height: 52,
+                        decoration: BoxDecoration(
+                          color: tokens.accentSubtle,
+                          shape: BoxShape.circle,
+                        ),
+                        child: Icon(
+                          Icons.favorite_rounded,
+                          color: tokens.accent,
+                          size: 28,
+                        ),
+                      ),
+                      const SizedBox(width: ZplaySpacing.s16),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Text(
+                              'Liked Songs',
+                              style: ZplayType.title.toStyle(
+                                color: tokens.textPrimary,
+                              ),
+                            ),
+                            const SizedBox(height: ZplaySpacing.s4),
+                            Text(
+                              '${liked.length} favourite tracks',
+                              style: ZplayType.bodySmall.toStyle(
+                                color: tokens.textSecondary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (liked.isNotEmpty)
                         Container(
-                          width: 52,
-                          height: 52,
+                          width: 44,
+                          height: 44,
                           decoration: BoxDecoration(
-                            color: tokens.accentSubtle,
+                            color: tokens.accent,
                             shape: BoxShape.circle,
                           ),
                           child: Icon(
-                            Icons.favorite_rounded,
-                            color: tokens.accent,
-                            size: 28,
+                            Icons.play_arrow_rounded,
+                            color: tokens.onAccent,
+                            size: 30,
                           ),
                         ),
-                        const SizedBox(width: ZplaySpacing.s16),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Text(
-                                'Liked Songs',
-                                style: ZplayType.title.toStyle(
-                                  color: tokens.textPrimary,
-                                ),
-                              ),
-                              const SizedBox(height: ZplaySpacing.s4),
-                              Text(
-                                '${liked.length} favourite tracks',
-                                style: ZplayType.bodySmall.toStyle(
-                                  color: tokens.textSecondary,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        if (liked.isNotEmpty)
-                          Container(
-                            width: 44,
-                            height: 44,
-                            decoration: BoxDecoration(
-                              color: tokens.accent,
-                              shape: BoxShape.circle,
-                            ),
-                            child: Icon(
-                              Icons.play_arrow_rounded,
-                              color: tokens.onAccent,
-                              size: 30,
-                            ),
-                          ),
-                      ],
-                    ),
+                    ],
                   ),
                 ),
               ),
@@ -1637,85 +1638,81 @@ class _MusicPageState extends State<MusicPage> {
                   scale: state.pressed ? 0.98 : (state.hovered ? 1.02 : 1.0),
                   duration: ZplayMotion.fast,
                   curve: ZplayMotion.standard,
-                  child: CardFocusRing(
-                    focused: state.focused,
-                    radius: ZplayRadius.lgAll,
-                    child: Container(
-                      height: 110,
-                      decoration: BoxDecoration(
-                        color: tokens.surface,
-                        borderRadius: ZplayRadius.lgAll,
-                      ),
-                      padding: const EdgeInsets.all(ZplaySpacing.s16),
-                      child: Row(
-                        children: [
-                          Container(
-                            width: 52,
-                            height: 52,
-                            decoration: BoxDecoration(
-                              color: tokens.accentSubtle,
-                              shape: BoxShape.circle,
-                            ),
-                            child: Icon(
-                              Icons.download_done_rounded,
-                              color: tokens.accent,
-                              size: 28,
-                            ),
+                  child: Container(
+                    height: 110,
+                    decoration: BoxDecoration(
+                      color: tokens.surface,
+                      borderRadius: BorderRadius.circular(ZplayLookRadius.card),
+                    ),
+                    padding: const EdgeInsets.all(ZplaySpacing.s16),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 52,
+                          height: 52,
+                          decoration: BoxDecoration(
+                            color: tokens.accentSubtle,
+                            shape: BoxShape.circle,
                           ),
-                          const SizedBox(width: ZplaySpacing.s16),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                Row(
-                                  children: [
-                                    Flexible(
-                                      child: Text(
-                                        'Downloaded Songs',
-                                        style: ZplayType.title.toStyle(
-                                          color: tokens.textPrimary,
-                                        ),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
+                          child: Icon(
+                            Icons.download_done_rounded,
+                            color: tokens.accent,
+                            size: 28,
+                          ),
+                        ),
+                        const SizedBox(width: ZplaySpacing.s16),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Row(
+                                children: [
+                                  Flexible(
+                                    child: Text(
+                                      'Downloaded Songs',
+                                      style: ZplayType.title.toStyle(
+                                        color: tokens.textPrimary,
+                                      ),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                  if (queue.isNotEmpty) ...[
+                                    const SizedBox(width: ZplaySpacing.s8),
+                                    Text(
+                                      'Queue (${queue.length})',
+                                      style: ZplayType.overline.toStyle(
+                                        color: tokens.textMuted,
                                       ),
                                     ),
-                                    if (queue.isNotEmpty) ...[
-                                      const SizedBox(width: ZplaySpacing.s8),
-                                      Text(
-                                        'Queue (${queue.length})',
-                                        style: ZplayType.overline.toStyle(
-                                          color: tokens.textMuted,
-                                        ),
-                                      ),
-                                    ],
                                   ],
+                                ],
+                              ),
+                              const SizedBox(height: ZplaySpacing.s4),
+                              Text(
+                                '${downloaded.length} offline tracks • $sizeMb MB',
+                                style: ZplayType.bodySmall.toStyle(
+                                  color: tokens.textSecondary,
                                 ),
-                                const SizedBox(height: ZplaySpacing.s4),
-                                Text(
-                                  '${downloaded.length} offline tracks • $sizeMb MB',
-                                  style: ZplayType.bodySmall.toStyle(
-                                    color: tokens.textSecondary,
-                                  ),
-                                ),
-                              ],
-                            ),
+                              ),
+                            ],
                           ),
-                          Container(
-                            width: 44,
-                            height: 44,
-                            decoration: BoxDecoration(
-                              color: tokens.accent,
-                              shape: BoxShape.circle,
-                            ),
-                            child: Icon(
-                              Icons.arrow_forward_rounded,
-                              color: tokens.onAccent,
-                              size: 24,
-                            ),
+                        ),
+                        Container(
+                          width: 44,
+                          height: 44,
+                          decoration: BoxDecoration(
+                            color: tokens.accent,
+                            shape: BoxShape.circle,
                           ),
-                        ],
-                      ),
+                          child: Icon(
+                            Icons.arrow_forward_rounded,
+                            color: tokens.onAccent,
+                            size: 24,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ),
@@ -1749,49 +1746,50 @@ class _MusicPageState extends State<MusicPage> {
                     scale: state.pressed ? 0.98 : (state.hovered ? 1.04 : 1.0),
                     duration: ZplayMotion.fast,
                     curve: ZplayMotion.standard,
-                    child: CardFocusRing(
-                      focused: state.focused,
-                      radius: ZplayRadius.mdAll,
-                      child: Container(
-                        decoration: BoxDecoration(
-                          color: tokens.surface,
-                          borderRadius: ZplayRadius.mdAll,
-                        ),
-                        padding: const EdgeInsets.all(ZplaySpacing.s12),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Expanded(
-                              child: Container(
-                                width: double.infinity,
-                                decoration: BoxDecoration(
-                                  color: tokens.accentSubtle,
-                                  borderRadius: ZplayRadius.smAll,
-                                ),
-                                child: Icon(
-                                  Icons.queue_music_rounded,
-                                  color: tokens.accent,
-                                  size: 36,
+                    child: Container(
+                      decoration: BoxDecoration(
+                        color: tokens.surface,
+                        borderRadius: BorderRadius.circular(ZplayLookRadius.card),
+                      ),
+                      padding: const EdgeInsets.all(ZplaySpacing.s12),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(
+                            child: Container(
+                              width: double.infinity,
+                              decoration: BoxDecoration(
+                                color: tokens.accentSubtle,
+                                borderRadius: BorderRadius.circular(
+                                  ZplayLookRadius.inside(
+                                    ZplayLookRadius.card,
+                                    ZplaySpacing.s12,
+                                  ),
                                 ),
                               ),
-                            ),
-                            const SizedBox(height: ZplaySpacing.s8),
-                            Text(
-                              pl.title,
-                              style: ZplayType.subtitle.toStyle(
-                                color: tokens.textPrimary,
-                              ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                            Text(
-                              '${pl.tracks.length} tracks',
-                              style: ZplayType.bodySmall.toStyle(
-                                color: tokens.textSecondary,
+                              child: Icon(
+                                Icons.queue_music_rounded,
+                                color: tokens.accent,
+                                size: 36,
                               ),
                             ),
-                          ],
-                        ),
+                          ),
+                          const SizedBox(height: ZplaySpacing.s8),
+                          Text(
+                            pl.title,
+                            style: ZplayType.subtitle.toStyle(
+                              color: tokens.textPrimary,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          Text(
+                            '${pl.tracks.length} tracks',
+                            style: ZplayType.bodySmall.toStyle(
+                              color: tokens.textSecondary,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ),
@@ -1884,7 +1882,7 @@ class _MusicHorizontalScrollSection extends StatelessWidget {
             itemCount: itemCount,
             itemBuilder: itemBuilder,
             padding: const EdgeInsets.symmetric(horizontal: ZplaySpacing.s16),
-            spacing: ZplaySpacing.s16,
+            spacing: HoverScrollRail.defaultSpacing,
             // Music flipped its arrows a touch sooner than the anime rails and
             // a touch later than the movie row, so the 5 dp middle ground is
             // passed rather than rounded to either preset.
@@ -2087,9 +2085,8 @@ class _MusicTopHeader extends StatelessWidget {
             child: Container(
               height: 40,
               decoration: BoxDecoration(
-                color: tokens.surface,
+                color: tokens.fill,
                 borderRadius: ZplayRadius.fullAll,
-                border: Border.all(color: tokens.borderStrong),
               ),
               padding: EdgeInsets.symmetric(
                 horizontal: isMobile ? ZplaySpacing.s8 : ZplaySpacing.s16,
@@ -2267,7 +2264,7 @@ class _AudioSourceChip extends StatelessWidget {
 
     return FocusableInkWell(
       onTap: onTap,
-      borderRadius: ZplayRadius.fullAll,
+      borderRadius: BorderRadius.circular(ZplayLookRadius.chip),
       child: Container(
         padding: const EdgeInsets.symmetric(
           horizontal: ZplaySpacing.s12,
@@ -2275,7 +2272,7 @@ class _AudioSourceChip extends StatelessWidget {
         ),
         decoration: BoxDecoration(
           color: Colors.black.withValues(alpha: 0.35),
-          borderRadius: ZplayRadius.fullAll,
+          borderRadius: BorderRadius.circular(ZplayLookRadius.chip),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
@@ -2343,8 +2340,9 @@ class _AudioSourceSelectorButton extends StatelessWidget {
                 padding: const EdgeInsets.all(ZplaySpacing.s24),
                 decoration: BoxDecoration(
                   color: tokens.surfaceOverlay.withValues(alpha: 0.95),
-                  borderRadius: ZplayRadius.sheetTop,
-                  border: Border.all(color: tokens.borderDefault),
+                  borderRadius: const BorderRadius.vertical(
+                    top: Radius.circular(ZplayLookRadius.sheet),
+                  ),
                 ),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
@@ -2356,7 +2354,8 @@ class _AudioSourceSelectorButton extends StatelessWidget {
                           padding: const EdgeInsets.all(ZplaySpacing.s8),
                           decoration: BoxDecoration(
                             color: tokens.accentSubtle,
-                            borderRadius: ZplayRadius.mdAll,
+                            borderRadius:
+                                BorderRadius.circular(ZplayLookRadius.chip),
                           ),
                           child: Icon(
                             Icons.tune_rounded,
@@ -2437,7 +2436,7 @@ class _AudioSourceSelectorButton extends StatelessWidget {
 
     return FocusableInkWell(
       onTap: onTap,
-      borderRadius: ZplayRadius.mdAll,
+      borderRadius: BorderRadius.circular(ZplayLookRadius.control),
       child: Container(
         padding: const EdgeInsets.all(ZplaySpacing.s16),
         decoration: BoxDecoration(
@@ -2448,7 +2447,7 @@ class _AudioSourceSelectorButton extends StatelessWidget {
           // accent check; the other is nothing but its own text until the
           // pointer or the remote reaches it, which is the shared ring's job.
           color: isSelected ? tokens.accentSubtle : Colors.transparent,
-          borderRadius: ZplayRadius.mdAll,
+          borderRadius: BorderRadius.circular(ZplayLookRadius.control),
         ),
         child: Row(
           children: [
@@ -2456,7 +2455,7 @@ class _AudioSourceSelectorButton extends StatelessWidget {
               padding: const EdgeInsets.all(ZplaySpacing.s12),
               decoration: BoxDecoration(
                 color: tokens.surfaceRaised,
-                borderRadius: ZplayRadius.mdAll,
+                borderRadius: BorderRadius.circular(ZplayLookRadius.chip),
               ),
               child: Icon(icon, color: tokens.textPrimary, size: 24),
             ),
@@ -2562,8 +2561,7 @@ class _MusicHeroBillboard extends StatelessWidget {
       padding: const EdgeInsets.all(ZplaySpacing.s16),
       decoration: BoxDecoration(
         color: tokens.surface,
-        borderRadius: ZplayRadius.smAll,
-        border: Border.all(color: tokens.borderSubtle),
+        borderRadius: BorderRadius.circular(ZplayLookRadius.card),
       ),
       child: Row(
         children: [
@@ -2571,7 +2569,7 @@ class _MusicHeroBillboard extends StatelessWidget {
             width: 88,
             height: 88,
             child: ClipRRect(
-              borderRadius: ZplayRadius.smAll,
+              borderRadius: BorderRadius.circular(ZplayLookRadius.card),
               child: CachedNetworkImage(
                 imageUrl: track.coverUrl,
                 cacheManager: AppImageCache.manager,
@@ -2695,18 +2693,14 @@ class _MusicArtistTile extends StatelessWidget {
         curve: ZplayMotion.standard,
         child: Column(
           children: [
-            CardFocusRing(
-              focused: state.focused,
-              radius: ZplayRadius.fullAll,
-              child: ClipOval(
-                child: CachedNetworkImage(
-                  imageUrl: artist.pictureUrl,
-                  cacheManager: AppImageCache.manager,
-                  memCacheWidth: 240,
-                  width: 80,
-                  height: 80,
-                  fit: BoxFit.cover,
-                ),
+            ClipOval(
+              child: CachedNetworkImage(
+                imageUrl: artist.pictureUrl,
+                cacheManager: AppImageCache.manager,
+                memCacheWidth: 240,
+                width: 80,
+                height: 80,
+                fit: BoxFit.cover,
               ),
             ),
             const SizedBox(height: ZplaySpacing.s8),
@@ -2882,48 +2876,44 @@ class _MusicCoverCard extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              CardFocusRing(
-                focused: state.focused,
-                radius: ZplayRadius.mdAll,
-                child: ClipRRect(
-                  borderRadius: ZplayRadius.mdAll,
-                  child: Stack(
-                    children: [
-                      CachedNetworkImage(
-                        imageUrl: imageUrl,
-                        cacheManager: AppImageCache.manager,
-                        memCacheWidth: 435,
-                        width: 145,
-                        height: 145,
-                        fit: BoxFit.cover,
-                      ),
-                      if (showPlayBadge)
-                        Positioned(
-                          bottom: 8,
-                          right: 8,
-                          child: AnimatedOpacity(
-                            // An affordance, not ornament: the mark is there
-                            // exactly while the card is being pointed at, the
-                            // way `MovieCard`'s play mark is. An accent disc on
-                            // every tile at rest said "play" forty times a row.
-                            opacity: state.highlighted ? 1 : 0,
-                            duration: ZplayMotion.fast,
-                            child: Container(
-                              padding: const EdgeInsets.all(ZplaySpacing.s4),
-                              decoration: BoxDecoration(
-                                color: tokens.accent,
-                                shape: BoxShape.circle,
-                              ),
-                              child: Icon(
-                                Icons.play_arrow_rounded,
-                                color: tokens.onAccent,
-                                size: 20,
-                              ),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(ZplayLookRadius.card),
+                child: Stack(
+                  children: [
+                    CachedNetworkImage(
+                      imageUrl: imageUrl,
+                      cacheManager: AppImageCache.manager,
+                      memCacheWidth: 435,
+                      width: 145,
+                      height: 145,
+                      fit: BoxFit.cover,
+                    ),
+                    if (showPlayBadge)
+                      Positioned(
+                        bottom: 8,
+                        right: 8,
+                        child: AnimatedOpacity(
+                          // An affordance, not ornament: the mark is there
+                          // exactly while the card is being pointed at, the
+                          // way `MovieCard`'s play mark is. An accent disc on
+                          // every tile at rest said "play" forty times a row.
+                          opacity: state.highlighted ? 1 : 0,
+                          duration: ZplayMotion.fast,
+                          child: Container(
+                            padding: const EdgeInsets.all(ZplaySpacing.s4),
+                            decoration: BoxDecoration(
+                              color: tokens.accent,
+                              shape: BoxShape.circle,
+                            ),
+                            child: Icon(
+                              Icons.play_arrow_rounded,
+                              color: tokens.onAccent,
+                              size: 20,
                             ),
                           ),
                         ),
-                    ],
-                  ),
+                      ),
+                  ],
                 ),
               ),
               const SizedBox(height: ZplaySpacing.s8),
@@ -2998,7 +2988,7 @@ class _MusicTrackRow extends StatelessWidget {
             color: isCurrent
                 ? tokens.accentSubtle
                 : (state.hovered ? tokens.surfaceRaised : Colors.transparent),
-            borderRadius: ZplayRadius.xsAll,
+            borderRadius: BorderRadius.circular(ZplayLookRadius.control),
           ),
           child: Row(
             children: [
@@ -3030,7 +3020,8 @@ class _MusicTrackRow extends StatelessWidget {
                         alignment: Alignment.center,
                         children: [
                           ClipRRect(
-                            borderRadius: ZplayRadius.smAll,
+                            borderRadius:
+                                BorderRadius.circular(ZplayLookRadius.chip),
                             child: CachedNetworkImage(
                               imageUrl: track.coverUrl,
                               cacheManager: AppImageCache.manager,
@@ -3046,7 +3037,8 @@ class _MusicTrackRow extends StatelessWidget {
                               height: ZplaySpacing.s48,
                               decoration: BoxDecoration(
                                 color: tokens.bg.withValues(alpha: 0.45),
-                                borderRadius: ZplayRadius.smAll,
+                                borderRadius:
+                                    BorderRadius.circular(ZplayLookRadius.chip),
                               ),
                               child: Icon(
                                 isPlaying
@@ -3103,11 +3095,7 @@ class _MusicTrackRow extends StatelessWidget {
             ],
           ),
         );
-        return CardFocusRing(
-          focused: state.focused,
-          radius: ZplayRadius.xsAll,
-          child: row,
-        );
+        return row;
       },
     );
   }
@@ -3212,11 +3200,11 @@ class _MusicLyricsDrawer extends StatelessWidget {
           color: tokens.surfaceOverlay.withValues(alpha: 0.96),
           borderRadius: isMobile
               ? const BorderRadius.vertical(
-                  top: Radius.circular(ZplayRadius.lg),
+                  top: Radius.circular(ZplayLookRadius.panel),
                 )
               : const BorderRadius.only(
-                  topLeft: Radius.circular(ZplayRadius.lg),
-                  bottomLeft: Radius.circular(ZplayRadius.lg),
+                  topLeft: Radius.circular(ZplayLookRadius.panel),
+                  bottomLeft: Radius.circular(ZplayLookRadius.panel),
                 ),
         ),
         padding: const EdgeInsets.all(ZplaySpacing.s20),
@@ -3334,11 +3322,11 @@ class _MusicQueueDrawer extends StatelessWidget {
           color: tokens.surfaceOverlay.withValues(alpha: 0.96),
           borderRadius: isMobile
               ? const BorderRadius.vertical(
-                  top: Radius.circular(ZplayRadius.lg),
+                  top: Radius.circular(ZplayLookRadius.panel),
                 )
               : const BorderRadius.only(
-                  topLeft: Radius.circular(ZplayRadius.lg),
-                  bottomLeft: Radius.circular(ZplayRadius.lg),
+                  topLeft: Radius.circular(ZplayLookRadius.panel),
+                  bottomLeft: Radius.circular(ZplayLookRadius.panel),
                 ),
         ),
         padding: const EdgeInsets.all(ZplaySpacing.s20),
@@ -3391,7 +3379,7 @@ class _MusicQueueDrawer extends StatelessWidget {
                     final track = queue[index];
                     final isCurrent = index == currentIndex;
                     return FocusableInkWell(
-                      borderRadius: ZplayRadius.smAll,
+                      borderRadius: BorderRadius.circular(ZplayLookRadius.control),
                       onTap: () =>
                           controller.playTrack(track, playlistQueue: queue),
                       child: Container(
@@ -3405,12 +3393,14 @@ class _MusicQueueDrawer extends StatelessWidget {
                           color: isCurrent
                               ? tokens.accentSubtle
                               : Colors.transparent,
-                          borderRadius: ZplayRadius.smAll,
+                          borderRadius:
+                              BorderRadius.circular(ZplayLookRadius.control),
                         ),
                         child: Row(
                           children: [
                             ClipRRect(
-                              borderRadius: ZplayRadius.smAll,
+                              borderRadius:
+                                  BorderRadius.circular(ZplayLookRadius.chip),
                               child: CachedNetworkImage(
                                 imageUrl: track.coverUrl,
                                 cacheManager: AppImageCache.manager,
@@ -3501,7 +3491,7 @@ class _MusicArtistDetailModal extends StatelessWidget {
             height: isMobile ? size.height * 0.85 : 640,
             decoration: BoxDecoration(
               color: tokens.surfaceOverlay,
-              borderRadius: ZplayRadius.lgAll,
+              borderRadius: BorderRadius.circular(ZplayLookRadius.panel),
             ),
             child: Column(
               children: [
@@ -3683,7 +3673,7 @@ class _MusicAlbumDetailModal extends StatelessWidget {
             height: isMobile ? size.height * 0.85 : 640,
             decoration: BoxDecoration(
               color: tokens.surfaceOverlay,
-              borderRadius: ZplayRadius.lgAll,
+              borderRadius: BorderRadius.circular(ZplayLookRadius.panel),
             ),
             padding: const EdgeInsets.all(ZplaySpacing.s24),
             child: Column(
@@ -3705,7 +3695,7 @@ class _MusicAlbumDetailModal extends StatelessWidget {
                   child: Row(
                     children: [
                       ClipRRect(
-                        borderRadius: ZplayRadius.smAll,
+                        borderRadius: BorderRadius.circular(ZplayLookRadius.card),
                         child: CachedNetworkImage(
                           imageUrl: album.coverUrl,
                           cacheManager: AppImageCache.manager,
@@ -3858,7 +3848,7 @@ class _MusicCuratedPlaylistDetailModal extends StatelessWidget {
             height: isMobile ? size.height * 0.85 : 640,
             decoration: BoxDecoration(
               color: tokens.surfaceOverlay,
-              borderRadius: ZplayRadius.lgAll,
+              borderRadius: BorderRadius.circular(ZplayLookRadius.panel),
             ),
             padding: const EdgeInsets.all(ZplaySpacing.s24),
             child: Column(
@@ -3868,7 +3858,7 @@ class _MusicCuratedPlaylistDetailModal extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     ClipRRect(
-                      borderRadius: ZplayRadius.mdAll,
+                      borderRadius: BorderRadius.circular(ZplayLookRadius.card),
                       child: CachedNetworkImage(
                         imageUrl: playlist.coverUrl,
                         cacheManager: AppImageCache.manager,
@@ -4002,7 +3992,7 @@ class _MusicUserPlaylistDetailModal extends StatelessWidget {
             height: isMobile ? size.height * 0.85 : 640,
             decoration: BoxDecoration(
               color: tokens.surfaceOverlay,
-              borderRadius: ZplayRadius.lgAll,
+              borderRadius: BorderRadius.circular(ZplayLookRadius.panel),
             ),
             padding: const EdgeInsets.all(ZplaySpacing.s24),
             child: Column(
@@ -4016,7 +4006,7 @@ class _MusicUserPlaylistDetailModal extends StatelessWidget {
                       height: isMobile ? 80 : 120,
                       decoration: BoxDecoration(
                         color: tokens.accentSubtle,
-                        borderRadius: ZplayRadius.mdAll,
+                        borderRadius: BorderRadius.circular(ZplayLookRadius.card),
                       ),
                       child: Icon(
                         Icons.queue_music_rounded,
@@ -4107,7 +4097,8 @@ class _MusicUserPlaylistDetailModal extends StatelessWidget {
                           itemBuilder: (context, index) {
                             final track = tracks[index];
                             return FocusableInkWell(
-                              borderRadius: ZplayRadius.smAll,
+                              borderRadius:
+                                  BorderRadius.circular(ZplayLookRadius.control),
                               onTap: () => onPlayTrack(track, tracks),
                               child: Container(
                                 padding: const EdgeInsets.symmetric(
@@ -4116,12 +4107,14 @@ class _MusicUserPlaylistDetailModal extends StatelessWidget {
                                 ),
                                 decoration: BoxDecoration(
                                   color: tokens.surface,
-                                  borderRadius: ZplayRadius.smAll,
+                                  borderRadius:
+                                      BorderRadius.circular(ZplayLookRadius.control),
                                 ),
                                 child: Row(
                                   children: [
                                     ClipRRect(
-                                      borderRadius: ZplayRadius.smAll,
+                                      borderRadius:
+                                          BorderRadius.circular(ZplayLookRadius.chip),
                                       child: CachedNetworkImage(
                                         imageUrl: track.coverUrl,
                                         cacheManager: AppImageCache.manager,
@@ -4333,19 +4326,10 @@ class _MusicExpandedPlayerState extends State<_MusicExpandedPlayer>
               child: Container(
                 decoration: BoxDecoration(
                   color: tokens.surfaceOverlay,
-                  borderRadius: ZplayRadius.xlAll,
-                  border: Border.all(color: tokens.borderStrong, width: 1.2),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withValues(alpha: 0.75),
-                      blurRadius: 40,
-                      spreadRadius: 8,
-                      offset: const Offset(0, 12),
-                    ),
-                  ],
+                  borderRadius: BorderRadius.circular(ZplayLookRadius.panel),
                 ),
                 child: ClipRRect(
-                  borderRadius: ZplayRadius.xlAll,
+                  borderRadius: BorderRadius.circular(ZplayLookRadius.panel),
                   child: Stack(
                     children: [
                       // Ambient blurred cover backdrop
@@ -4505,8 +4489,7 @@ class _MusicExpandedPlayerState extends State<_MusicExpandedPlayer>
             ),
             decoration: BoxDecoration(
               color: tokens.info.withValues(alpha: ZplayOpacity.overlayHover),
-              borderRadius: ZplayRadius.xsAll,
-              border: Border.all(color: tokens.info.withValues(alpha: 0.4)),
+              borderRadius: BorderRadius.circular(ZplayLookRadius.tag),
             ),
             child: Text(
               '${widget.playerController.currentQualityLabel.toUpperCase()} • HI-RES LOSSLESS AUDIO',
@@ -4603,7 +4586,7 @@ class _MusicExpandedPlayerState extends State<_MusicExpandedPlayer>
         InteractivePhysicsButton.music(
           effect: MusicSettings.customHoverEffect.value,
           glowColor: tokens.danger,
-          borderRadius: ZplayRadius.lgAll,
+          borderRadius: BorderRadius.circular(ZplayLookRadius.control),
           onTap: widget.onToggleSave,
           child: Padding(
             padding: const EdgeInsets.all(ZplaySpacing.s4),
@@ -4631,7 +4614,7 @@ class _MusicExpandedPlayerState extends State<_MusicExpandedPlayer>
         InteractivePhysicsButton.music(
           effect: hoverEffect,
           glowColor: tokens.accent,
-          borderRadius: ZplayRadius.mdAll,
+          borderRadius: BorderRadius.circular(ZplayLookRadius.control),
           onTap: widget.playerController.toggleShuffle,
           child: Padding(
             padding: const EdgeInsets.all(ZplaySpacing.s8),
@@ -4647,7 +4630,7 @@ class _MusicExpandedPlayerState extends State<_MusicExpandedPlayer>
         InteractivePhysicsButton.music(
           effect: hoverEffect,
           glowColor: tokens.accent,
-          borderRadius: ZplayRadius.mdAll,
+          borderRadius: BorderRadius.circular(ZplayLookRadius.control),
           onTap: widget.playerController.playPrevious,
           child: Padding(
             padding: const EdgeInsets.all(ZplaySpacing.s8),
@@ -4661,7 +4644,7 @@ class _MusicExpandedPlayerState extends State<_MusicExpandedPlayer>
         InteractivePhysicsButton.music(
           effect: hoverEffect,
           glowColor: tokens.accent,
-          borderRadius: ZplayRadius.xlAll,
+          borderRadius: BorderRadius.circular(ZplayLookRadius.control),
           onTap: widget.playerController.togglePlayPause,
           child: widget.playerController.isLoading
               ? SizedBox(
@@ -4677,7 +4660,7 @@ class _MusicExpandedPlayerState extends State<_MusicExpandedPlayer>
         InteractivePhysicsButton.music(
           effect: hoverEffect,
           glowColor: tokens.accent,
-          borderRadius: ZplayRadius.mdAll,
+          borderRadius: BorderRadius.circular(ZplayLookRadius.control),
           onTap: widget.playerController.playNext,
           child: Padding(
             padding: const EdgeInsets.all(ZplaySpacing.s8),
@@ -4691,7 +4674,7 @@ class _MusicExpandedPlayerState extends State<_MusicExpandedPlayer>
         InteractivePhysicsButton.music(
           effect: hoverEffect,
           glowColor: tokens.accent,
-          borderRadius: ZplayRadius.mdAll,
+          borderRadius: BorderRadius.circular(ZplayLookRadius.control),
           onTap: widget.playerController.toggleRepeat,
           child: Padding(
             padding: const EdgeInsets.all(ZplaySpacing.s8),
@@ -4725,13 +4708,6 @@ class _MusicExpandedPlayerState extends State<_MusicExpandedPlayer>
         decoration: BoxDecoration(
           color: tokens.accent.withValues(alpha: 0.3),
           shape: BoxShape.circle,
-          border: Border.all(color: tokens.textSecondary, width: 1.5),
-          boxShadow: [
-            BoxShadow(
-              color: tokens.accent.withValues(alpha: 0.5),
-              blurRadius: 20,
-            ),
-          ],
         ),
         child: Icon(icon, color: tokens.onAccent, size: 38),
       );
@@ -4742,16 +4718,10 @@ class _MusicExpandedPlayerState extends State<_MusicExpandedPlayer>
         width: 64,
         height: 64,
         decoration: BoxDecoration(
-          borderRadius: ZplayRadius.mdAll,
+          borderRadius: BorderRadius.circular(ZplayLookRadius.control),
           gradient: LinearGradient(
             colors: [tokens.accent, palette.accentColor],
           ),
-          boxShadow: [
-            BoxShadow(
-              color: tokens.accent.withValues(alpha: 0.6),
-              blurRadius: 20,
-            ),
-          ],
         ),
         child: Icon(icon, color: tokens.onAccent, size: 38),
       );
@@ -4764,13 +4734,6 @@ class _MusicExpandedPlayerState extends State<_MusicExpandedPlayer>
       decoration: BoxDecoration(
         shape: BoxShape.circle,
         gradient: LinearGradient(colors: [tokens.accent, palette.accentColor]),
-        boxShadow: [
-          BoxShadow(
-            color: tokens.accent.withValues(alpha: 0.6),
-            blurRadius: 22,
-            spreadRadius: 2,
-          ),
-        ],
       ),
       child: Icon(icon, color: tokens.onAccent, size: 40),
     );
@@ -4793,13 +4756,6 @@ class _MusicExpandedPlayerState extends State<_MusicExpandedPlayer>
         decoration: BoxDecoration(
           shape: BoxShape.circle,
           color: tokens.surface,
-          border: Border.all(color: tokens.borderStrong, width: 4),
-          boxShadow: [
-            BoxShadow(
-              color: tokens.accent.withValues(alpha: 0.4),
-              blurRadius: 36,
-            ),
-          ],
         ),
         child: Center(
           child: ClipRRect(
@@ -4818,22 +4774,14 @@ class _MusicExpandedPlayerState extends State<_MusicExpandedPlayer>
   }
 
   Widget _buildCyberWaveArtwork(MusicTrack track, double size) {
-    final tokens = context.tokens;
     return Container(
       width: size,
       height: size,
       decoration: BoxDecoration(
-        borderRadius: ZplayRadius.lgAll,
-        border: Border.all(color: tokens.accent, width: 2),
-        boxShadow: [
-          BoxShadow(
-            color: tokens.accent.withValues(alpha: 0.45),
-            blurRadius: 30,
-          ),
-        ],
+        borderRadius: BorderRadius.circular(ZplayLookRadius.card),
       ),
       child: ClipRRect(
-        borderRadius: ZplayRadius.lgAll,
+        borderRadius: BorderRadius.circular(ZplayLookRadius.card),
         child: CachedNetworkImage(
           imageUrl: track.coverUrl,
           cacheManager: AppImageCache.manager,
@@ -4853,18 +4801,13 @@ class _MusicExpandedPlayerState extends State<_MusicExpandedPlayer>
         height: size,
         padding: const EdgeInsets.all(ZplaySpacing.s4),
         decoration: BoxDecoration(
-          color: tokens.borderDefault,
-          borderRadius: ZplayRadius.xlAll,
-          border: Border.all(color: tokens.textDisabled),
-          boxShadow: [
-            BoxShadow(
-              color: tokens.accent.withValues(alpha: 0.35),
-              blurRadius: 28,
-            ),
-          ],
+          color: tokens.fill,
+          borderRadius: BorderRadius.circular(ZplayLookRadius.card),
         ),
         child: ClipRRect(
-          borderRadius: ZplayRadius.lgAll,
+          borderRadius: BorderRadius.circular(
+            ZplayLookRadius.inside(ZplayLookRadius.card, ZplaySpacing.s4),
+          ),
           child: CachedNetworkImage(
             imageUrl: track.coverUrl,
             cacheManager: AppImageCache.manager,
@@ -4877,7 +4820,7 @@ class _MusicExpandedPlayerState extends State<_MusicExpandedPlayer>
 
   Widget _buildCinematicArtwork(MusicTrack track, double size) {
     return ClipRRect(
-      borderRadius: ZplayRadius.lgAll,
+      borderRadius: BorderRadius.circular(ZplayLookRadius.card),
       child: CachedNetworkImage(
         imageUrl: track.coverUrl,
         cacheManager: AppImageCache.manager,
@@ -4893,8 +4836,6 @@ class _MusicExpandedPlayerState extends State<_MusicExpandedPlayer>
     double size,
     MusicArtworkStyle style,
   ) {
-    final tokens = context.tokens;
-
     if (style == MusicArtworkStyle.vinylSpinningDisc) {
       return _buildVinylDiscArtwork(track, size);
     }
@@ -4905,14 +4846,8 @@ class _MusicExpandedPlayerState extends State<_MusicExpandedPlayer>
       return Container(
         width: size,
         height: size,
-        decoration: BoxDecoration(
+        decoration: const BoxDecoration(
           shape: BoxShape.circle,
-          boxShadow: [
-            BoxShadow(
-              color: tokens.accent.withValues(alpha: 0.5),
-              blurRadius: 36,
-            ),
-          ],
         ),
         child: ClipRRect(
           borderRadius: BorderRadius.circular(size / 2),
@@ -4957,7 +4892,7 @@ class _MusicShortcutsModal extends StatelessWidget {
             padding: const EdgeInsets.all(ZplaySpacing.s24),
             decoration: BoxDecoration(
               color: tokens.surfaceOverlay,
-              borderRadius: ZplayRadius.lgAll,
+              borderRadius: BorderRadius.circular(ZplayLookRadius.panel),
             ),
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -5001,8 +4936,8 @@ class _MusicShortcutsModal extends StatelessWidget {
                           ),
                           decoration: BoxDecoration(
                             color: tokens.surfaceRaised,
-                            borderRadius: ZplayRadius.xsAll,
-                            border: Border.all(color: tokens.borderStrong),
+                            borderRadius:
+                                BorderRadius.circular(ZplayLookRadius.tag),
                           ),
                           child: Text(
                             s['key']!,
@@ -5093,7 +5028,7 @@ class _MusicDownloadedTracksModalState
             height: isMobile ? size.height * 0.88 : 660,
             decoration: BoxDecoration(
               color: tokens.surfaceOverlay,
-              borderRadius: ZplayRadius.lgAll,
+              borderRadius: BorderRadius.circular(ZplayLookRadius.panel),
             ),
             padding: const EdgeInsets.all(ZplaySpacing.s20),
             child: Column(
@@ -5112,7 +5047,8 @@ class _MusicDownloadedTracksModalState
                           begin: Alignment.topLeft,
                           end: Alignment.bottomRight,
                         ),
-                        borderRadius: ZplayRadius.mdAll,
+                        borderRadius:
+                            BorderRadius.circular(ZplayLookRadius.chip),
                       ),
                       child: Icon(
                         Icons.offline_pin_rounded,
@@ -5209,18 +5145,27 @@ class _MusicDownloadedTracksModalState
                             size: 16,
                           ),
                           filled: true,
-                          fillColor: tokens.borderSubtle,
+                          fillColor: tokens.fill,
                           contentPadding: const EdgeInsets.symmetric(
                             horizontal: ZplaySpacing.s8,
                             vertical: 0,
                           ),
-                          border: OutlineInputBorder(
-                            borderRadius: ZplayRadius.smAll,
-                            borderSide: BorderSide(color: tokens.borderDefault),
+                          border: const OutlineInputBorder(
+                            borderRadius: BorderRadius.all(
+                              Radius.circular(ZplayLookRadius.control),
+                            ),
+                            borderSide: BorderSide.none,
                           ),
-                          enabledBorder: OutlineInputBorder(
-                            borderRadius: ZplayRadius.smAll,
-                            borderSide: BorderSide(color: tokens.borderDefault),
+                          enabledBorder: const OutlineInputBorder(
+                            borderRadius: BorderRadius.all(
+                              Radius.circular(ZplayLookRadius.control),
+                            ),
+                            borderSide: BorderSide.none,
+                          ),
+                          focusedBorder: OutlineInputBorder(
+                            borderRadius:
+                                BorderRadius.circular(ZplayLookRadius.control),
+                            borderSide: BorderSide(color: tokens.accent),
                           ),
                         ),
                       ),
@@ -5229,7 +5174,7 @@ class _MusicDownloadedTracksModalState
                 ),
 
                 const SizedBox(height: ZplaySpacing.s12),
-                Divider(color: tokens.borderDefault),
+                Divider(color: tokens.fill),
                 const SizedBox(height: ZplaySpacing.s4),
 
                 // Downloaded Tracks List
@@ -5277,11 +5222,14 @@ class _MusicDownloadedTracksModalState
                                 vertical: ZplaySpacing.s2,
                               ),
                               shape: const RoundedRectangleBorder(
-                                borderRadius: ZplayRadius.mdAll,
+                                borderRadius: BorderRadius.all(
+                                  Radius.circular(ZplayLookRadius.control),
+                                ),
                               ),
                               tileColor: tokens.surface,
                               leading: ClipRRect(
-                                borderRadius: ZplayRadius.smAll,
+                                borderRadius:
+                                    BorderRadius.circular(ZplayLookRadius.chip),
                                 child:
                                     item.localCoverPath.isNotEmpty &&
                                         File(item.localCoverPath).existsSync()
@@ -5325,7 +5273,8 @@ class _MusicDownloadedTracksModalState
                                       color:
                                           (isFlac ? tokens.accent : tokens.info)
                                               .withValues(alpha: 0.25),
-                                      borderRadius: ZplayRadius.xsAll,
+                                      borderRadius:
+                                          BorderRadius.circular(ZplayLookRadius.tag),
                                     ),
                                     child: Text(
                                       isFlac
@@ -5469,10 +5418,7 @@ class _MusicDownloadedTracksModalState
       ),
       decoration: BoxDecoration(
         color: tokens.info.withValues(alpha: ZplayOpacity.overlayHover),
-        borderRadius: ZplayRadius.mdAll,
-        border: Border.all(
-          color: tokens.info.withValues(alpha: ZplayOpacity.textMuted),
-        ),
+        borderRadius: BorderRadius.circular(ZplayLookRadius.card),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -5520,10 +5466,10 @@ class _MusicDownloadedTracksModalState
           ),
           const SizedBox(height: ZplaySpacing.s4),
           ClipRRect(
-            borderRadius: ZplayRadius.xsAll,
+            borderRadius: BorderRadius.circular(ZplayLookRadius.tag),
             child: LinearProgressIndicator(
               value: isExtracting ? null : progress,
-              backgroundColor: tokens.borderDefault,
+              backgroundColor: tokens.fill,
               valueColor: AlwaysStoppedAnimation<Color>(tokens.info),
               minHeight: 3,
             ),

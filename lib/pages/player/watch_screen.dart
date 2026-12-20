@@ -21,10 +21,14 @@ import '../../models/stream/stream_model.dart';
 import '../../services/diagnostics/crash_breadcrumbs.dart';
 import '../../models/subtitle/subtitle_model.dart';
 import './player_screen.dart';
+import '../../services/addon/addon_clip_flag.dart';
 import '../../services/addon/addon_manager.dart';
 import '../../services/debrid/debrid_service.dart';
 import '../../services/debrid/debrid_rejection_store.dart';
 import '../../services/layout/form_factor.dart';
+import '../../services/playback/last_source.dart';
+import '../../services/debrid/debrid_key_health.dart';
+import '../../services/stream/first_hit_search.dart';
 import '../../services/stream/stream_health_checker.dart';
 import '../../services/stream/stream_service.dart';
 import '../../services/theme/app_theme_service.dart';
@@ -33,6 +37,7 @@ import '../../services/theme/glass_settings.dart';
 import '../../services/scraper/builtin_providers_settings_service.dart';
 import '../../widgets/common/performance_liquid_lens.dart';
 import '../../widgets/common/focusable_card.dart';
+import '../../widgets/common/pill_button.dart';
 import '../../widgets/common/trailer_modal.dart';
 import '../../widgets/player/stream_bitrate_badge.dart';
 import '../settings/settings_page.dart';
@@ -58,9 +63,34 @@ class WatchScreen extends StatefulWidget {
   /// and what a test has to prove about this screen is exactly the row-to-player
   /// handover: that the remote's centre button on a focused row opens that row's
   /// source. With this set, the route renders the test's own stand-in and is
-  /// handed the source it would have played. Unset in the app.
+  /// handed the source it would have played and the alternatives behind it.
+  /// Unset in the app.
   @visibleForTesting
-  static Widget Function(StreamSource source)? debugPlayerBuilderForTesting;
+  static Widget Function(
+    StreamSource source,
+    List<StreamSource> alternatives,
+  )?
+  debugPlayerBuilderForTesting;
+
+  /// Stands in for [StreamHealthChecker.isAlive] in the quick play search, so
+  /// a test decides which source answers without a network. Unset in the app.
+  @visibleForTesting
+  static Future<bool> Function(StreamSource source)?
+  debugBestSourceProbeForTesting;
+
+  /// Stands in for the addon scrape, so a test decides what arrives and when.
+  /// Unset in the app.
+  @visibleForTesting
+  static Stream<StreamSource> Function()? debugStreamsForTesting;
+
+  /// Open the best live source by itself once the list has loaded, with the
+  /// list one press away ("Choose source", or Back) the whole time.
+  final bool quickPlay;
+
+  /// The title has saved progress: play it from the source it was last watched
+  /// on, once that source turns up among the streams. When it does not (addon
+  /// removed, torrent gone) this falls back to quick play or the list.
+  final bool resumeLastSource;
 
   const WatchScreen({
     super.key,
@@ -69,6 +99,8 @@ class WatchScreen extends StatefulWidget {
     required this.type,
     this.initialPosition,
     this.isCollection = false,
+    this.quickPlay = false,
+    this.resumeLastSource = false,
   });
 
   @override
@@ -96,6 +128,12 @@ class _WatchScreenState extends State<WatchScreen>
   Timer? _sourceBatchTimer;
   bool _isLoadingSources = true;
   StreamSubscription<StreamSource>? _streamSub;
+  final StreamController<StreamSource> _searchInput =
+      StreamController<StreamSource>();
+
+  void _closeSearchInput() {
+    if (!_searchInput.isClosed) unawaited(_searchInput.close());
+  }
 
   void _recordSubtitles(List<SubtitleVariant>? subs) {
     if (subs == null || subs.isEmpty) return;
@@ -220,10 +258,15 @@ class _WatchScreenState extends State<WatchScreen>
       final src = _probeQueue.removeAt(0);
       _probesInFlight++;
       _probesStarted++;
-      StreamHealthChecker.isAlive(src)
-          .timeout(const Duration(seconds: 8), onTimeout: () => false)
-          .catchError((_) => false)
-          .then((alive) {
+      StreamHealthChecker.probe(src)
+          .timeout(
+            const Duration(seconds: 8),
+            onTimeout: () => const ProbeResult(false),
+          )
+          .catchError((_) => const ProbeResult(false))
+          .then((result) {
+            final alive = result.alive;
+            if (result.isNoticeClip) AddonClipFlag.flag(src);
             _probesInFlight--;
             if (_disposed) return;
             _health[src] = alive ? _SourceHealth.ok : _SourceHealth.dead;
@@ -319,8 +362,14 @@ class _WatchScreenState extends State<WatchScreen>
         );
 
     _animController.forward();
+    if (_quickPlaySearching && FormFactorService.hasRemoteInput) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _quickPlaySearching) _chooseSourceNode.requestFocus();
+      });
+    }
     _loadDebridState();
     _loadStreams();
+    if (_resumePending) unawaited(_loadLastSource());
 
     // A hash remembered as refused while this screen is open (the player writes
     // one the moment a provider refuses) has to reach the list, so the badge and
@@ -338,6 +387,14 @@ class _WatchScreenState extends State<WatchScreen>
     _streamSub = null;
     StreamService.stopAllScrapers();
     _sourceBatchTimer?.cancel();
+    _resumeTimer?.cancel();
+    _resumeTimer = null;
+    final FirstHitSearch? search = _firstHitSearch;
+    _firstHitSearch = null;
+    search?.dispose();
+    _closeSearchInput();
+    _quickPlayRun++;
+    _chooseSourceNode.dispose();
     _animController.dispose();
     _sourcesScrollController.dispose();
     _mainScrollController.dispose();
@@ -366,6 +423,7 @@ class _WatchScreenState extends State<WatchScreen>
         widget.selectedEpisode!.streams.isNotEmpty) {
       for (final s in widget.selectedEpisode!.streams) {
         _recordSubtitles(s.subtitles);
+        _searchInput.add(s);
       }
       _pendingSources.addAll(widget.selectedEpisode!.streams);
       _flushPendingSources();
@@ -384,7 +442,8 @@ class _WatchScreenState extends State<WatchScreen>
     final effectiveSeason = isColl ? null : widget.selectedEpisode?.season;
     final effectiveEpisode = isColl ? null : widget.selectedEpisode?.episode;
 
-    _streamSub =
+    final streams =
+        WatchScreen.debugStreamsForTesting?.call() ??
         StreamService.fetchStreams(
           type: effectiveType,
           id: streamId,
@@ -393,10 +452,12 @@ class _WatchScreenState extends State<WatchScreen>
           season: effectiveSeason,
           episode: effectiveEpisode,
           genres: widget.detail.genres,
-        ).listen(
+        );
+    _streamSub = streams.listen(
           (source) {
             if (!mounted) return;
             _recordSubtitles(source.subtitles);
+            _searchInput.add(source);
             _pendingSources.add(source);
             if (_sources.isEmpty) {
               _flushPendingSources();
@@ -410,11 +471,15 @@ class _WatchScreenState extends State<WatchScreen>
           onError: (_) {},
           onDone: () {
             _flushPendingSources();
+            _closeSearchInput();
             if (mounted && _isLoadingSources) {
               setState(() => _isLoadingSources = false);
             }
+            _tryResume();
+            _giveUpResume();
           },
         );
+    if (widget.quickPlay) unawaited(_runQuickPlay());
   }
 
   void _flushPendingSources() {
@@ -423,15 +488,26 @@ class _WatchScreenState extends State<WatchScreen>
     if (!mounted || _pendingSources.isEmpty) return;
 
     final bool firstBatch = _sources.isEmpty;
-    final batch = List<StreamSource>.of(_pendingSources);
+    // Streams that need a debrid key that has expired or lost its subscription
+    // are never listed: they could only ever play the provider's error clip.
+    final batch = _pendingSources
+        .where(
+          (s) =>
+              DebridKeyHealth.streamUsable(s) && AddonClipFlag.streamUsable(s),
+        )
+        .toList();
     _pendingSources.clear();
+    if (batch.isEmpty) return;
     setState(() {
       _sources.addAll(batch);
     });
     _enqueueProbes(batch);
     // The list is on screen from this frame, so this is the first moment the
     // first row exists to be focused.
-    if (firstBatch) _focusFirstSourceRow();
+    _tryResume();
+    if (firstBatch) {
+      _focusFirstSourceRow();
+    }
   }
 
   /// Hands focus to the first source row, once one has been built.
@@ -447,7 +523,8 @@ class _WatchScreenState extends State<WatchScreen>
   /// otherwise leave the row exactly where it was — below the fold on a short
   /// window, since the info region sits above the list.
   void _focusFirstSourceRow() {
-    if (!FormFactorService.hasRemoteInput) return;
+    // The quick play overlay holds the remote until it goes away.
+    if (!FormFactorService.hasRemoteInput || _quickPlaySearching) return;
     final node = _firstSourceFocusNode;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -463,6 +540,229 @@ class _WatchScreenState extends State<WatchScreen>
         curve: ZplayMotion.standard,
       );
     });
+  }
+
+  // ── Quick play ────────────────────────────────────────────────────────────
+  //
+  // With [WatchScreen.quickPlay] the screen opens behind a loading overlay and
+  // streams every source the episode carries and the addons report straight
+  // into [FirstHitSearch]. The first source that answers opens at once, with
+  // the ranked list one press away the whole time: Choose source or Back
+  // cancels the search and uncovers it, and a search that finds nothing simply
+  // goes away, leaving the list and an inline explanation.
+  //
+  // One search per screen instance ([_quickPlayDone]), so coming back from the
+  // player lands on the list rather than on a search that would relaunch it.
+  // [_quickPlayRun] is bumped by every cancel, and an answer from an older run
+  // is dropped on the floor.
+
+  /// Whether the overlay is up: from the first frame until the search ends.
+  late bool _quickPlaySearching = widget.quickPlay;
+  bool _quickPlayDone = false;
+  bool _quickPlayNoHit = false;
+  int _quickPlayRun = 0;
+  FirstHitSearch? _firstHitSearch;
+  final FocusNode _chooseSourceNode = FocusNode(
+    debugLabel: 'WatchQuickPlayChooseSource',
+  );
+
+  /// A source quick play may open by itself: never a link out of the app.
+  static bool _isAutoOpenable(StreamSource s) {
+    final ext = s.externalUrl;
+    if (ext != null && ext.isNotEmpty) return false;
+    final url = s.url?.trim().toLowerCase() ?? '';
+    return !url.startsWith('stremio:');
+  }
+
+  Future<void> _runQuickPlay() async {
+    if (!widget.quickPlay || _quickPlayDone || !mounted) return;
+    final int run = ++_quickPlayRun;
+    bool stale() => !mounted || run != _quickPlayRun;
+
+    final Video? ep = widget.selectedEpisode;
+    final String key = LastSource.keyFor(
+      widget.detail.id,
+      season: ep?.season,
+      episode: ep?.episode,
+    );
+    LastSource? record;
+    try {
+      record = await LastSourceStore.lookup(key);
+    } catch (_) {
+      record = null;
+    }
+    if (!mounted || stale()) return;
+    // Right after launch the key check may still be running: wait for it (3 s at
+    // most) so the search below already skips an expired key's streams.
+    await DebridKeyHealth.settled();
+    if (!mounted || stale()) return;
+
+    final FirstHitSearch search = FirstHitSearch(
+      probe: WatchScreen.debugBestSourceProbeForTesting,
+      isCancelled: stale,
+    );
+    _firstHitSearch = search;
+    final SearchHit? hit = await search.start(
+      _searchInput.stream,
+      lastSource: record,
+    );
+    if (!mounted || stale()) {
+      if (identical(_firstHitSearch, search)) {
+        _firstHitSearch = null;
+      }
+      search.dispose();
+      return;
+    }
+
+    if (hit == null) {
+      if (identical(_firstHitSearch, search)) {
+        _firstHitSearch = null;
+      }
+      search.dispose();
+      setState(() {
+        _quickPlayDone = true;
+        _quickPlayNoHit = true;
+        _quickPlaySearching = false;
+      });
+      if (_sources.isNotEmpty) _focusFirstSourceRow();
+      return;
+    }
+
+    final StreamSource found = hit.source;
+    _quickPlayDone = true;
+    _flushPendingSources();
+    final List<StreamSource> ranked = _filteredSources;
+    final int index = ranked.indexWhere((s) => identical(s, found));
+    final List<StreamSource> alternatives;
+    if (index >= 0) {
+      alternatives = _alternativesAfter(ranked, index);
+    } else {
+      final store = DebridRejectionStore.instance;
+      alternatives = ranked
+          .where((s) => !identical(s, found))
+          .where((s) => !store.isRejected(s.infoHash))
+          .toList();
+    }
+    setState(() {
+      _quickPlaySearching = false;
+      _quickPlayNoHit = false;
+    });
+    // One frame for the list to take focus again, so the route remembers a
+    // row and Back from the player lands the remote on it.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || stale()) {
+        if (identical(_firstHitSearch, search)) {
+          _firstHitSearch = null;
+          search.dispose();
+        }
+        return;
+      }
+      if (!identical(_firstHitSearch, search)) return;
+      // Ownership moves to the player, which disposes the search on close.
+      _firstHitSearch = null;
+      if (FormFactorService.hasRemoteInput &&
+          _firstSourceFocusNode.context != null) {
+        _firstSourceFocusNode.requestFocus();
+      }
+      _openSource(found, alternatives: alternatives, search: search);
+    });
+  }
+
+  // ── Resume on the last source ─────────────────────────────────────────────
+  //
+  // With [WatchScreen.resumeLastSource] the source this title was last played
+  // on is looked up and, once it shows up among the streams, opened at once.
+  // Until then quick play (if on) is held back; if the source never shows up
+  // within [_resumeWait] or the scrape ends, the screen behaves as if the flag
+  // were not set.
+
+  late bool _resumePending = widget.resumeLastSource && !widget.quickPlay;
+  LastSource? _lastSource;
+  Timer? _resumeTimer;
+  static const Duration _resumeWait = Duration(seconds: 8);
+
+  Future<void> _loadLastSource() async {
+    final Video? ep = widget.selectedEpisode;
+    final String key = LastSource.keyFor(
+      widget.detail.id,
+      season: ep?.season,
+      episode: ep?.episode,
+    );
+    LastSource? record;
+    try {
+      record = await LastSourceStore.lookup(key);
+    } catch (_) {}
+    if (!mounted || !_resumePending) return;
+    if (record == null) {
+      _giveUpResume();
+      return;
+    }
+    _lastSource = record;
+    _resumeTimer = Timer(_resumeWait, _giveUpResume);
+    if (!_quickPlaySearching && !_quickPlayDone) {
+      setState(() => _quickPlaySearching = true);
+    }
+    _tryResume();
+  }
+
+  /// Opens the remembered source if it is in the list now.
+  void _tryResume() {
+    final LastSource? record = _lastSource;
+    if (!_resumePending || record == null || !mounted) return;
+    final ranked = _filteredSources;
+    final StreamSource? found = record.findIn(
+      ranked.where(_isAutoOpenable).toList(),
+    );
+    if (found == null) return;
+    final int index = ranked.indexWhere((s) => identical(s, found));
+    _resumePending = false;
+    _resumeTimer?.cancel();
+    _quickPlayDone = true;
+    _quickPlayRun++;
+    setState(() {
+      _quickPlaySearching = false;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (FormFactorService.hasRemoteInput &&
+          _firstSourceFocusNode.context != null) {
+        _firstSourceFocusNode.requestFocus();
+      }
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(content: Text('Resuming on ${record.label}')),
+      );
+      _playSourceAt(ranked, index);
+    });
+  }
+
+  /// No remembered source to use: carry on as without the flag.
+  void _giveUpResume() {
+    if (!_resumePending) return;
+    _resumePending = false;
+    _resumeTimer?.cancel();
+    _resumeTimer = null;
+    if (_quickPlaySearching) _endQuickPlay();
+  }
+
+  /// Choose source, or Back: stop looking and show the list.
+  void _cancelQuickPlay() {
+    _resumePending = false;
+    _resumeTimer?.cancel();
+    _resumeTimer = null;
+    _quickPlayRun++;
+    _quickPlayDone = true;
+    final FirstHitSearch? search = _firstHitSearch;
+    _firstHitSearch = null;
+    search?.dispose();
+    _endQuickPlay();
+  }
+
+  void _endQuickPlay() {
+    if (!mounted) return;
+    setState(() {
+      _quickPlaySearching = false;
+    });
+    if (_sources.isNotEmpty) _focusFirstSourceRow();
   }
 
   /// Starts the source at [index], carrying the ranked remainder behind it.
@@ -482,13 +782,20 @@ class _WatchScreenState extends State<WatchScreen>
   void _openSource(
     StreamSource source, {
     required List<StreamSource> alternatives,
+    FirstHitSearch? search,
   }) {
+    if (_quickPlayNoHit) {
+      setState(() => _quickPlayNoHit = false);
+    }
     HapticFeedback.lightImpact();
 
     final String? externalUrl = source.externalUrl;
     if (externalUrl != null && externalUrl.isNotEmpty) {
       final uri = ExternalUrlPolicy.parse(externalUrl);
-      if (uri == null) return;
+      if (uri == null) {
+        search?.dispose();
+        return;
+      }
       if (uri.scheme == 'stremio') {
         // Example: stremio:///detail/movie/tt28479262
         final segments = uri.pathSegments;
@@ -507,6 +814,7 @@ class _WatchScreenState extends State<WatchScreen>
             ),
           );
         }
+        search?.dispose();
         return;
       }
       unawaited(
@@ -515,6 +823,7 @@ class _WatchScreenState extends State<WatchScreen>
           mode: LaunchMode.externalApplication,
         ).catchError((_) => false),
       );
+      search?.dispose();
       return;
     }
 
@@ -533,7 +842,8 @@ class _WatchScreenState extends State<WatchScreen>
     Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (_) => _buildPlayer(source, effectiveTitle, alternatives),
+        builder: (_) =>
+            _buildPlayer(source, effectiveTitle, alternatives, search: search),
       ),
     );
   }
@@ -541,10 +851,14 @@ class _WatchScreenState extends State<WatchScreen>
   Widget _buildPlayer(
     StreamSource source,
     String title,
-    List<StreamSource> alternatives,
-  ) {
+    List<StreamSource> alternatives, {
+    FirstHitSearch? search,
+  }) {
     final override = WatchScreen.debugPlayerBuilderForTesting;
-    if (override != null) return override(source);
+    if (override != null) {
+      search?.dispose();
+      return override(source, alternatives);
+    }
     return PlayerScreen(
       source: source,
       title: title,
@@ -555,6 +869,7 @@ class _WatchScreenState extends State<WatchScreen>
       initialPosition: widget.initialPosition,
       initialSubtitles: _discoveredSubtitles,
       alternatives: alternatives.isEmpty ? null : alternatives,
+      firstHitSearch: search,
     );
   }
 
@@ -797,25 +1112,128 @@ class _WatchScreenState extends State<WatchScreen>
       ],
     );
 
-    return Scaffold(
-      backgroundColor: context.tokens.bg,
-      body: ValueListenableBuilder<bool>(
-        valueListenable: GlassSettings.enabled,
-        builder: (context, enabled, _) {
-          if (enabled) {
-            return LiquidGlassView(
-              realTimeCapture: true,
-              useSync: true,
-              pixelRatio: 0.85,
-              refreshRate: LiquidGlassRefreshRate.deviceRefreshRate,
-              regionCapture: true,
-              backgroundWidget: background,
-              child: content,
-            );
-          }
-          return Stack(children: [background, content]);
-        },
+    final page = ValueListenableBuilder<bool>(
+      valueListenable: GlassSettings.enabled,
+      builder: (context, enabled, _) {
+        if (enabled) {
+          return LiquidGlassView(
+            realTimeCapture: true,
+            useSync: true,
+            pixelRatio: 0.85,
+            refreshRate: LiquidGlassRefreshRate.deviceRefreshRate,
+            regionCapture: true,
+            backgroundWidget: background,
+            child: content,
+          );
+        }
+        return Stack(children: [background, content]);
+      },
+    );
+
+    return PopScope(
+      // Back during a quick play search uncovers the list; it does not leave.
+      canPop: !_quickPlaySearching,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _quickPlaySearching) _cancelQuickPlay();
+      },
+      child: Scaffold(
+        backgroundColor: context.tokens.bg,
+        body: Stack(
+          children: [
+            ExcludeFocus(
+              excluding: _quickPlaySearching,
+              child: AbsorbPointer(absorbing: _quickPlaySearching, child: page),
+            ),
+            Positioned.fill(
+              child: AnimatedSwitcher(
+                duration: ZplayMotion.of(context, ZplayMotion.base),
+                child: _quickPlaySearching
+                    ? _buildQuickPlayOverlay()
+                    : const SizedBox.shrink(),
+              ),
+            ),
+          ],
+        ),
       ),
+    );
+  }
+
+  /// The quick play overlay: the page's artwork behind a scrim, what is
+  /// loading, and the ways out back to the source list.
+  Widget _buildQuickPlayOverlay() {
+    final tokens = context.tokens;
+    final ep = widget.selectedEpisode;
+    final title = (_isCollection && ep != null && ep.title.isNotEmpty)
+        ? ep.title
+        : widget.detail.name;
+    final bgUrl = widget.detail.background ?? widget.detail.poster;
+    final screenSize = MediaQuery.sizeOf(context);
+    return Stack(
+      key: const ValueKey('quickPlayOverlay'),
+      fit: StackFit.expand,
+      children: [
+        if (bgUrl != null) _buildBackdrop(bgUrl, screenSize, _isDesktop()),
+        ColoredBox(
+          color: tokens.bg.withValues(alpha: bgUrl != null ? 0.62 : 0.88),
+        ),
+        SafeArea(
+          child: Center(
+            child: Padding(
+              padding: const EdgeInsets.all(ZplaySpacing.s24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    title,
+                    textAlign: TextAlign.center,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: ZplayType.title.toStyle(color: tokens.textPrimary),
+                  ),
+                  const SizedBox(height: ZplaySpacing.s16),
+                  SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: tokens.accent,
+                    ),
+                  ),
+                  const SizedBox(height: ZplaySpacing.s16),
+                  Text(
+                    _lastSource != null
+                        ? 'Resuming where you left off…'
+                        : 'Finding the best source…',
+                    style: ZplayType.body.toStyle(color: tokens.textSecondary),
+                  ),
+                  const SizedBox(height: ZplaySpacing.s24),
+                  Wrap(
+                    spacing: ZplaySpacing.s12,
+                    runSpacing: ZplaySpacing.s8,
+                    alignment: WrapAlignment.center,
+                    children: [
+                      PillButton(
+                        label: 'Choose source',
+                        variant: PillVariant.secondary,
+                        icon: Icons.list_rounded,
+                        focusNode: _chooseSourceNode,
+                        autofocus: FormFactorService.hasRemoteInput,
+                        onPressed: _cancelQuickPlay,
+                      ),
+                      PillButton(
+                        label: 'Cancel',
+                        variant: PillVariant.secondary,
+                        icon: Icons.arrow_back_rounded,
+                        onPressed: _cancelQuickPlay,
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
 
@@ -981,6 +1399,17 @@ class _WatchScreenState extends State<WatchScreen>
                         ),
                       ],
                     ),
+                    if (_quickPlayNoHit) ...[
+                      const SizedBox(height: ZplaySpacing.s8),
+                      Text(
+                        "Couldn't find a working source automatically",
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: ZplayType.bodySmall.toStyle(
+                          color: context.tokens.textSecondary,
+                        ),
+                      ),
+                    ],
                     if (_sources.isNotEmpty) ...[
                       const SizedBox(height: 10),
                       Wrap(
@@ -1111,13 +1540,8 @@ class _WatchScreenState extends State<WatchScreen>
               vertical: 6,
             ),
             decoration: BoxDecoration(
-              color: context.tokens.accent.withValues(
-                alpha: ZplayOpacity.overlayHover,
-              ),
-              borderRadius: ZplayRadius.smAll,
-              border: Border.all(
-                color: context.tokens.accent.withValues(alpha: 0.3),
-              ),
+              color: context.tokens.accentSubtle,
+              borderRadius: BorderRadius.circular(ZplayLookRadius.chip),
             ),
             child: Text(
               _isCollection
@@ -1261,10 +1685,7 @@ class _WatchScreenState extends State<WatchScreen>
             color: context.tokens.warning.withValues(
               alpha: ZplayOpacity.overlayHover,
             ),
-            borderRadius: ZplayRadius.xsAll,
-            border: Border.all(
-              color: context.tokens.warning.withValues(alpha: 0.4),
-            ),
+            borderRadius: BorderRadius.circular(ZplayLookRadius.tag),
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
@@ -1318,15 +1739,8 @@ class _WatchScreenState extends State<WatchScreen>
                 vertical: 6,
               ),
               decoration: BoxDecoration(
-                color: context.tokens.textPrimary.withValues(
-                  alpha: ZplayOpacity.borderDefault,
-                ),
-                borderRadius: ZplayRadius.fullAll,
-                border: Border.all(
-                  color: context.tokens.textPrimary.withValues(
-                    alpha: ZplayOpacity.borderMedium,
-                  ),
-                ),
+                color: context.tokens.fill,
+                borderRadius: BorderRadius.circular(ZplayLookRadius.chip),
               ),
               child: Text(
                 g,
@@ -1419,7 +1833,7 @@ class _WatchScreenState extends State<WatchScreen>
                   ),
                   decoration: BoxDecoration(
                     color: context.tokens.surfaceRaised,
-                    borderRadius: ZplayRadius.fullAll,
+                    borderRadius: BorderRadius.circular(ZplayLookRadius.chip),
                   ),
                   child: Text(
                     name,
@@ -1531,13 +1945,8 @@ class _WatchScreenState extends State<WatchScreen>
       builder: (context, _) => Container(
         padding: const EdgeInsets.symmetric(vertical: 12),
         decoration: BoxDecoration(
-          color: context.tokens.surface.withValues(alpha: 0.6),
-          borderRadius: ZplayRadius.smAll,
-          border: Border.all(
-            color: context.tokens.textPrimary.withValues(
-              alpha: ZplayOpacity.borderSubtle,
-            ),
-          ),
+          color: context.tokens.fill,
+          borderRadius: BorderRadius.circular(ZplayLookRadius.control),
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -1589,18 +1998,34 @@ class _WatchScreenState extends State<WatchScreen>
                 ),
               ],
             ),
-            Text(
-              _isLoadingSources
-                  ? (filtered.isEmpty
-                        ? 'Searching sources...'
-                        : '${filtered.length} found · Searching...')
-                  : '${filtered.length} source${filtered.length == 1 ? '' : 's'} found',
-              style: ZplayType.bodySmall.toStyle(
-                color: context.tokens.textMuted,
+            Flexible(
+              child: Text(
+                _isLoadingSources
+                    ? (filtered.isEmpty
+                          ? 'Searching sources...'
+                          : '${filtered.length} found · Searching...')
+                    : '${filtered.length} source${filtered.length == 1 ? '' : 's'} found',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.end,
+                style: ZplayType.bodySmall.toStyle(
+                  color: context.tokens.textMuted,
+                ),
               ),
             ),
           ],
         ),
+        if (_quickPlayNoHit) ...[
+          const SizedBox(height: ZplaySpacing.s8),
+          Text(
+            "Couldn't find a working source automatically",
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: ZplayType.bodySmall.toStyle(
+              color: context.tokens.textSecondary,
+            ),
+          ),
+        ],
         const SizedBox(height: 10),
 
         // Stream Type Filter Bar (All / Debrid / Torrents / Direct HTTP)
@@ -1674,48 +2099,40 @@ class _WatchScreenState extends State<WatchScreen>
           _selectedTypeFilter = typeKey;
         });
       },
-      builder: (context, state) => CardFocusRing(
-        focused: state.focused,
-        radius: ZplayRadius.smAll,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          decoration: BoxDecoration(
-            color: isSelected
-                ? activeColor.withValues(alpha: 0.25)
-                : context.tokens.surface,
-            borderRadius: ZplayRadius.smAll,
-            border: Border.all(
-              color: isSelected
-                  ? activeColor
-                  : context.tokens.textPrimary.withValues(
-                      alpha: ZplayOpacity.borderMedium,
-                    ),
-              width: isSelected ? 1.5 : 1.0,
+      builder: (context, state) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: BoxDecoration(
+          color: isSelected
+              ? activeColor.withValues(alpha: 0.25)
+              : context.tokens.surface,
+          borderRadius: BorderRadius.circular(ZplayLookRadius.chip),
+          border: Border.all(
+            color: isSelected ? activeColor : Colors.transparent,
+            width: isSelected ? 1.5 : 1.0,
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              icon,
+              size: 16,
+              color: isSelected ? activeColor : context.tokens.textEmphasis,
             ),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                icon,
-                size: 16,
-                color: isSelected ? activeColor : context.tokens.textEmphasis,
-              ),
-              const SizedBox(width: 6),
-              Text(
-                label,
-                style: ZplayType.caption
-                    .copyWith(
-                      weight: isSelected ? FontWeight.w700 : FontWeight.w500,
-                    )
-                    .toStyle(
-                      color: isSelected
-                          ? context.tokens.textPrimary
-                          : context.tokens.textEmphasis,
-                    ),
-              ),
-            ],
-          ),
+            const SizedBox(width: 6),
+            Text(
+              label,
+              style: ZplayType.caption
+                  .copyWith(
+                    weight: isSelected ? FontWeight.w700 : FontWeight.w500,
+                  )
+                  .toStyle(
+                    color: isSelected
+                        ? context.tokens.textPrimary
+                        : context.tokens.textEmphasis,
+                  ),
+            ),
+          ],
         ),
       ),
     );
@@ -1950,14 +2367,7 @@ class _WatchScreenState extends State<WatchScreen>
               : _showFilterSheet(menu),
           builder: (context, _) => DecoratedBox(
             decoration: BoxDecoration(
-              borderRadius: ZplayRadius.mdAll,
-              boxShadow: [
-                BoxShadow(
-                  color: context.tokens.bg.withValues(alpha: 0.25),
-                  blurRadius: 10,
-                  offset: const Offset(0, 4),
-                ),
-              ],
+              borderRadius: BorderRadius.circular(ZplayLookRadius.chip),
             ),
             child: PerformanceLiquidLens(
               style: PerformanceGlassStyles.menuButton,
@@ -1965,13 +2375,11 @@ class _WatchScreenState extends State<WatchScreen>
                 height: 36,
                 padding: const EdgeInsets.symmetric(horizontal: 12),
                 decoration: BoxDecoration(
-                  borderRadius: ZplayRadius.mdAll,
+                  borderRadius: BorderRadius.circular(ZplayLookRadius.chip),
                   border: Border.all(
                     color: menu.isActive
-                        ? menu.accent.withValues(alpha: 0.6)
-                        : context.tokens.textPrimary.withValues(
-                            alpha: ZplayOpacity.overlayHover,
-                          ),
+                        ? menu.accent
+                        : Colors.transparent,
                   ),
                 ),
                 child: Row(
@@ -2076,51 +2484,36 @@ class _WatchScreenState extends State<WatchScreen>
                       ),
                     );
                   },
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      borderRadius: ZplayRadius.mdAll,
-                      boxShadow: [
-                        BoxShadow(
-                          color: context.tokens.bg.withValues(alpha: 0.60),
-                          blurRadius: 18,
-                          offset: const Offset(0, 8),
+                  child: PerformanceLiquidLens(
+                    style: PerformanceGlassStyles.menu,
+                    child: Container(
+                      width: dialogWidth,
+                      constraints: BoxConstraints(maxHeight: maxMenuHeight),
+                      padding: const EdgeInsets.all(ZplaySpacing.s8),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(
+                          ZplayLookRadius.panel,
                         ),
-                      ],
-                    ),
-                    child: PerformanceLiquidLens(
-                      style: PerformanceGlassStyles.menu,
-                      child: Container(
-                        width: dialogWidth,
-                        constraints: BoxConstraints(maxHeight: maxMenuHeight),
-                        padding: const EdgeInsets.all(ZplaySpacing.s8),
-                        decoration: BoxDecoration(
-                          borderRadius: ZplayRadius.mdAll,
-                          border: Border.all(
-                            color: context.tokens.textPrimary.withValues(
-                              alpha: ZplayOpacity.overlayHover,
-                            ),
-                          ),
-                        ),
-                        child: SingleChildScrollView(
-                          physics: const BouncingScrollPhysics(),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              for (final option in menu.options) ...[
-                                if (option.dividerBefore) ..._filterDivider(),
-                                _buildFilterOptionRow(
-                                  title: option.label,
-                                  isSelected: option.value == menu.value,
-                                  activeColor: option.tint ?? menu.accent,
-                                  onTap: () {
-                                    menu.onChanged(option.value);
-                                    Navigator.pop(dialogContext);
-                                  },
-                                ),
-                              ],
+                      ),
+                      child: SingleChildScrollView(
+                        physics: const BouncingScrollPhysics(),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            for (final option in menu.options) ...[
+                              if (option.dividerBefore) ..._filterDivider(),
+                              _buildFilterOptionRow(
+                                title: option.label,
+                                isSelected: option.value == menu.value,
+                                activeColor: option.tint ?? menu.accent,
+                                onTap: () {
+                                  menu.onChanged(option.value);
+                                  Navigator.pop(dialogContext);
+                                },
+                              ),
                             ],
-                          ),
+                          ],
                         ),
                       ),
                     ),
@@ -2152,7 +2545,7 @@ class _WatchScreenState extends State<WatchScreen>
                   color: menu.accent.withValues(
                     alpha: ZplayOpacity.overlayHover,
                   ),
-                  borderRadius: ZplayRadius.smAll,
+                  borderRadius: BorderRadius.circular(ZplayLookRadius.tag),
                 ),
                 child: Icon(
                   menu.sheetIcon ?? menu.icon,
@@ -2234,23 +2627,11 @@ class _WatchScreenState extends State<WatchScreen>
           vertical: ZplaySpacing.s12,
         ),
         decoration: BoxDecoration(
-          borderRadius: ZplayRadius.lgAll,
+          borderRadius: BorderRadius.circular(ZplayLookRadius.panel),
           color: context.tokens.surfaceOverlay.withValues(alpha: 0.96),
-          border: Border.all(
-            color: context.tokens.textPrimary.withValues(
-              alpha: ZplayOpacity.borderStrong,
-            ),
-          ),
-          boxShadow: [
-            BoxShadow(
-              color: context.tokens.bg.withValues(alpha: 0.5),
-              blurRadius: 24,
-              offset: const Offset(0, 8),
-            ),
-          ],
         ),
         child: ClipRRect(
-          borderRadius: ZplayRadius.lgAll,
+          borderRadius: BorderRadius.circular(ZplayLookRadius.panel),
           child: BackdropFilter(
             filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
             child: Padding(
@@ -2264,10 +2645,8 @@ class _WatchScreenState extends State<WatchScreen>
                       height: 4,
                       margin: const EdgeInsets.only(bottom: ZplaySpacing.s12),
                       decoration: BoxDecoration(
-                        color: context.tokens.textPrimary.withValues(
-                          alpha: 0.3,
-                        ),
-                        borderRadius: ZplayRadius.xsAll,
+                        color: context.tokens.fillStrong,
+                        borderRadius: ZplayRadius.fullAll,
                       ),
                     ),
                   ),
@@ -2304,7 +2683,7 @@ class _WatchScreenState extends State<WatchScreen>
         HapticFeedback.lightImpact();
         onTap();
       },
-      borderRadius: ZplayRadius.mdAll,
+      borderRadius: BorderRadius.circular(ZplayLookRadius.control),
       child: Container(
         width: double.infinity,
         padding: const EdgeInsets.symmetric(
@@ -2313,12 +2692,12 @@ class _WatchScreenState extends State<WatchScreen>
         ),
         margin: const EdgeInsets.only(bottom: ZplaySpacing.s4),
         decoration: BoxDecoration(
-          borderRadius: ZplayRadius.mdAll,
+          borderRadius: BorderRadius.circular(ZplayLookRadius.control),
           color: isSelected
               ? activeColor.withValues(alpha: ZplayOpacity.overlayHover)
               : Colors.transparent,
           border: isSelected
-              ? Border.all(color: activeColor.withValues(alpha: 0.4))
+              ? Border.all(color: activeColor)
               : Border.all(color: Colors.transparent),
         ),
         child: Row(
@@ -2355,11 +2734,6 @@ class _WatchScreenState extends State<WatchScreen>
       decoration: BoxDecoration(
         color: context.tokens.bg.withValues(alpha: 0.7),
         shape: BoxShape.circle,
-        border: Border.all(
-          color: context.tokens.textPrimary.withValues(
-            alpha: ZplayOpacity.borderStrong,
-          ),
-        ),
       ),
       child: IconButton(
         icon: Icon(
@@ -2465,7 +2839,7 @@ class _FilterMenu<T> {
 /// on a television the page answered no key — Down left it pixel-identical and
 /// the centre button started nothing, which made the player unreachable from
 /// the couch. It is now the house pair: [FocusableCard] for the node, the
-/// `ActivateIntent` binding and the hover/press state, and [CardFocusRing] for
+/// `ActivateIntent` binding and the hover/press state, and the focus ring for
 /// the one focus indicator every other card in the app draws.
 ///
 /// A torrent also draws the copy-magnet button, which is the one thing on the
@@ -2473,7 +2847,7 @@ class _FilterMenu<T> {
 /// pointer could copy the magnet and a remote could not: a single column has no
 /// neighbour to the right, and a control drawn inside the row's own rectangle is
 /// not a directional target, so no arrow could ever land on it. It is now a
-/// second stop of this row — [FocusableCard] and [CardFocusRing] like the row
+/// second stop of this row — [FocusableCard] and the focus ring like the row
 /// itself — and the row hands the remote into it on Right, which is the move a
 /// viewer already makes to reach the next control along a row and the key the
 /// device pass measured as doing nothing here.
@@ -2518,87 +2892,9 @@ class _SourceCard extends StatefulWidget {
 }
 
 class _SourceCardState extends State<_SourceCard> {
-  /// The node the row focusses through when the screen has not named one.
-  ///
-  /// Owned here rather than left to [FocusableCard]'s own internal node,
-  /// because the row has to be able to put focus back on itself after the
-  /// remote has stepped into the action beside it, and that node is private.
-  final FocusNode _ownedRowNode = FocusNode(debugLabel: 'WatchSourceRow');
-
-  /// The row's own action - the copy-magnet button - as its own focus stop.
-  ///
-  /// [FocusNode.skipTraversal] is what keeps this stop out of the arrows a
-  /// viewer presses to walk the list. It is not reachable by a directional
-  /// search anyway (it sits inside the row's own rectangle, and the search only
-  /// looks *beyond* the focused node), but without this it is a *candidate* for
-  /// one: the in-band rule then prefers whatever lines up closest to the remote,
-  /// and the button - which sits directly under the button above it - wins over
-  /// the row it belongs to, so Down would step from action to action and skip
-  /// the rows in between. Skipping it here leaves the vertical arrows to the list
-  /// and the horizontal pair to [_onRowKeyEvent].
-  final FocusNode _actionNode = FocusNode(
-    debugLabel: 'WatchSourceRowAction',
-    skipTraversal: true,
-  );
-
-  FocusNode get _rowNode => widget.focusNode ?? _ownedRowNode;
-
-  /// Whether this row offers anything besides its own activation.
-  ///
-  /// Only a torrent does. The magnet link is what hands the stream to another
-  /// app; a direct link has nothing to copy, and on such a row Right stays what
-  /// it was - a key the list has nothing on.
-  bool get _hasRowAction =>
-      widget.source.isMagnet && widget.source.magnetUrl != null;
-
-  @override
-  void dispose() {
-    _ownedRowNode.dispose();
-    _actionNode.dispose();
-    super.dispose();
-  }
-
   /// Longest stored rejection reason that still fits the badge row. Anything
   /// longer falls back to plain 'Unavailable', because a chip is not a sentence.
   static const int _rejectionBadgeMaxChars = 24;
-
-  /// The row's own key handling, for the one move the framework cannot make.
-  ///
-  /// A nested stop cannot be found by directional traversal: the search looks
-  /// for a target beyond the focused node's rectangle, and this button sits
-  /// *inside* the row's own rectangle, so the arrow that ought to reach it finds
-  /// nothing. The row therefore makes that one move itself.
-  ///
-  /// Right is the key, because the button is drawn at the right end of the row:
-  /// it is the move a viewer already makes towards the next control along a row,
-  /// and - a single column having no neighbour to its right - it is a key this
-  /// list had nothing on, which the device pass that found this measured as a
-  /// dead press. Left is claimed only on the way *out* of the action, where the
-  /// framework's own search would otherwise decide between the row and whatever
-  /// else lines up beside it; on the row itself Left is left alone, because on
-  /// this screen that is how focus leaves the list for the column beside it.
-  /// Up and down are never touched: they walk the list from either stop, which
-  /// is what keeps a remote from getting stuck inside one row.
-  KeyEventResult _onRowKeyEvent(FocusNode node, KeyEvent event) {
-    if (event is! KeyDownEvent) return KeyEventResult.ignored;
-
-    if (event.logicalKey == LogicalKeyboardKey.arrowRight) {
-      if (_actionNode.hasFocus) {
-        _rowNode.requestFocus();
-      } else {
-        _actionNode.requestFocus();
-      }
-      return KeyEventResult.handled;
-    }
-
-    if (event.logicalKey == LogicalKeyboardKey.arrowLeft &&
-        _actionNode.hasFocus) {
-      _rowNode.requestFocus();
-      return KeyEventResult.handled;
-    }
-
-    return KeyEventResult.ignored;
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -2717,151 +3013,114 @@ class _SourceCardState extends State<_SourceCard> {
       // focus either way, because `FocusNode.hasFocus` is true for every ancestor
       // of the primary focus - including an ancestor whose own inner control is
       // the one holding it.
-      child: ListenableBuilder(
-        listenable: _actionNode,
-        builder: (context, _) => FocusableCard(
-          focusNode: _rowNode,
-          onTap: widget.onActivate,
-          builder: (context, state) {
-            // `highlighted` for the wash and the lit chevron, so a pointer and a
-            // D-pad light a row the same way; `focused` for the ring, which is the
-            // only thing on the row that says which one the remote is on. The ring
-            // is painted over the surface rather than around it, so arriving
-            // focus moves nothing.
-            final bool lit = state.highlighted;
-            // The ring reads a narrower question than `focused` does. That flag is
-            // `FocusNode.hasFocus`, which is true for every ancestor of the primary
-            // focus, so a row carrying a stop of its own - the copy-magnet button -
-            // would stay ringed beside it and the screen would show two indicators
-            // for one remote. The row's ring is for the row itself; while the
-            // remote is on the button inside, the button's ring is the indicator
-            // and this one stands down. The wash stays on `highlighted`, so the row
-            // the action belongs to still reads as the active row.
-            return CardFocusRing(
-              focused: state.focused && !_actionNode.hasFocus,
-              radius: ZplayRadius.smAll,
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 200),
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  color: lit
-                      ? context.tokens.surfaceRaised.withValues(alpha: 0.9)
-                      : context.tokens.surface.withValues(alpha: 0.7),
-                  borderRadius: ZplayRadius.smAll,
-                  border: Border.all(
-                    color: lit
-                        ? context.tokens.accent.withValues(alpha: 0.3)
-                        : context.tokens.textPrimary.withValues(
-                            alpha: ZplayOpacity.borderSubtle,
-                          ),
-                  ),
-                  boxShadow: lit
-                      ? [
-                          BoxShadow(
-                            color: context.tokens.accent.withValues(
-                              alpha: ZplayOpacity.borderDefault,
-                            ),
-                            blurRadius: 16,
-                          ),
-                        ]
-                      : [],
-                ),
-                child: Row(
-                  children: [
-                    // Addon icon
-                    _AddonSourceIcon(addonName: s.addonName),
-                    const SizedBox(width: ZplaySpacing.s12),
-                    // Info
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            // One rule for this label, shared with the player's
-                            // top bar, so the row and the badge over the video
-                            // cannot name the same stream differently.
-                            s.providerLabel,
-                            style: ZplayType.label
-                                .copyWith(weight: FontWeight.w600)
-                                .toStyle(color: context.tokens.textPrimary),
-                          ),
-                          if (s.title != null && s.title!.isNotEmpty) ...[
-                            const SizedBox(height: ZplaySpacing.s4),
-                            Text(
-                              s.title!,
-                              style: ZplayType.bodySmall.toStyle(
-                                color: context.tokens.textMuted,
-                              ),
-                            ),
-                          ],
-                          if (s.description != null &&
-                              s.description!.isNotEmpty) ...[
-                            const SizedBox(height: 6),
-                            Text(
-                              s.description!,
-                              maxLines: 4,
-                              overflow: TextOverflow.ellipsis,
-                              style: ZplayType.bodySmall
-                                  .copyWith(height: 1.3)
-                                  .toStyle(color: context.tokens.textSecondary),
-                            ),
-                          ],
-                          if (badges.isNotEmpty) ...[
-                            const SizedBox(height: ZplaySpacing.s8),
-                            Wrap(spacing: 4, runSpacing: 4, children: badges),
-                          ],
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: ZplaySpacing.s8),
-                    if (s.isMagnet && s.magnetUrl != null) ...[
-                      _CopyMagnetButton(
-                        focusNode: _actionNode,
-                        focused: _actionNode.hasFocus,
-                        magnetUrl: s.magnetUrl!,
-                      ),
-                      const SizedBox(width: ZplaySpacing.s8),
-                    ],
-                    // Play chevron
-                    Container(
-                      width: 36,
-                      height: 36,
-                      decoration: BoxDecoration(
-                        color: lit
-                            ? context.tokens.accent.withValues(alpha: 0.2)
-                            : context.tokens.textPrimary.withValues(
-                                alpha: ZplayOpacity.borderSubtle,
-                              ),
-                        shape: BoxShape.circle,
-                      ),
-                      child: Icon(
-                        Icons.play_arrow_rounded,
-                        color: lit
-                            ? context.tokens.accent
-                            : context.tokens.textMuted,
-                        size: 20,
-                      ),
-                    ),
-                  ],
-                ),
+      child: FocusableCard(
+        focusNode: widget.focusNode,
+        onTap: widget.onActivate,
+        builder: (context, state) {
+          // `highlighted` for the wash and the lit chevron, so a pointer and a
+          // D-pad light a row the same way; `focused` for the ring, which is the
+          // only thing on the row that says which one the remote is on. The ring
+          // is painted over the surface rather than around it, so arriving
+          // focus moves nothing.
+          final bool lit = state.highlighted;
+          // The ring reads a narrower question than `focused` does. That flag is
+          // `FocusNode.hasFocus`, which is true for every ancestor of the primary
+          // focus, so a row carrying a stop of its own - the copy-magnet button -
+          // would stay ringed beside it and the screen would show two indicators
+          // for one remote. The row's ring is for the row itself; while the
+          // remote is on the button inside, the button's ring is the indicator
+          // and this one stands down. The wash stays on `highlighted`, so the row
+          // the action belongs to still reads as the active row.
+          return AnimatedContainer(
+            duration: const Duration(milliseconds: 200),
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: lit
+                  ? context.tokens.surfaceRaised
+                  : context.tokens.surface,
+              borderRadius: BorderRadius.circular(ZplayLookRadius.card),
+              border: Border.all(
+                color: lit ? context.tokens.accent : Colors.transparent,
               ),
-            );
-          },
-        ),
+            ),
+            child: Row(
+              children: [
+                // Addon icon
+                _AddonSourceIcon(addonName: s.addonName),
+                const SizedBox(width: ZplaySpacing.s12),
+                // Info
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        // One rule for this label, shared with the player's
+                        // top bar, so the row and the badge over the video
+                        // cannot name the same stream differently.
+                        s.providerLabel,
+                        style: ZplayType.label
+                            .copyWith(weight: FontWeight.w600)
+                            .toStyle(color: context.tokens.textPrimary),
+                      ),
+                      if (s.title != null && s.title!.isNotEmpty) ...[
+                        const SizedBox(height: ZplaySpacing.s4),
+                        Text(
+                          s.title!,
+                          style: ZplayType.bodySmall.toStyle(
+                            color: context.tokens.textMuted,
+                          ),
+                        ),
+                      ],
+                      if (s.description != null &&
+                          s.description!.isNotEmpty) ...[
+                        const SizedBox(height: 6),
+                        Text(
+                          s.description!,
+                          maxLines: 4,
+                          overflow: TextOverflow.ellipsis,
+                          style: ZplayType.bodySmall
+                              .copyWith(height: 1.3)
+                              .toStyle(color: context.tokens.textSecondary),
+                        ),
+                      ],
+                      if (badges.isNotEmpty) ...[
+                        const SizedBox(height: ZplaySpacing.s8),
+                        Wrap(spacing: 4, runSpacing: 4, children: badges),
+                      ],
+                    ],
+                  ),
+                ),
+                const SizedBox(width: ZplaySpacing.s8),
+                if (s.isMagnet && s.magnetUrl != null) ...[
+                  _CopyMagnetButton(magnetUrl: s.magnetUrl!),
+                  const SizedBox(width: ZplaySpacing.s8),
+                ],
+                // Play chevron
+                Container(
+                  width: 36,
+                  height: 36,
+                  decoration: BoxDecoration(
+                    color: lit
+                        ? context.tokens.accentSubtle
+                        : context.tokens.fill,
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(
+                    Icons.play_arrow_rounded,
+                    color: lit
+                        ? context.tokens.accent
+                        : context.tokens.textMuted,
+                    size: 20,
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
       ),
     );
 
-    if (!_hasRowAction) return row;
-
-    // The row's key handling, on the row rather than on its focus node:
-    // `canRequestFocus: false` and `skipTraversal: true` make this a listener
-    // for keys that bubble up from the row or its action, not a stop of its own.
-    return Focus(
-      canRequestFocus: false,
-      skipTraversal: true,
-      onKeyEvent: _onRowKeyEvent,
-      child: row,
-    );
+    return row;
   }
 
   Widget _badge(String text, Color color) {
@@ -2869,8 +3128,7 @@ class _SourceCardState extends State<_SourceCard> {
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
       decoration: BoxDecoration(
         color: color.withValues(alpha: ZplayOpacity.overlayHover),
-        borderRadius: ZplayRadius.xsAll,
-        border: Border.all(color: color.withValues(alpha: 0.3)),
+        borderRadius: BorderRadius.circular(ZplayLookRadius.tag),
       ),
       child: Text(
         text,
@@ -2904,13 +3162,8 @@ class _AddonSourceIcon extends StatelessWidget {
         height: 40,
         padding: const EdgeInsets.all(5),
         decoration: BoxDecoration(
-          color: context.tokens.textPrimary.withValues(
-            alpha: ZplayOpacity.borderFaint,
-          ),
-          borderRadius: ZplayRadius.smAll,
-          border: Border.all(
-            color: context.tokens.accent.withValues(alpha: 0.25),
-          ),
+          color: context.tokens.fill,
+          borderRadius: BorderRadius.circular(ZplayLookRadius.tag),
         ),
         child: const ZplayLogo(size: 30),
       );
@@ -2926,18 +3179,13 @@ class _AddonSourceIcon extends StatelessWidget {
           height: 40,
           padding: const EdgeInsets.all(5),
           decoration: BoxDecoration(
-            color: context.tokens.textPrimary.withValues(
-              alpha: ZplayOpacity.borderFaint,
-            ),
-            borderRadius: ZplayRadius.smAll,
-            border: Border.all(
-              color: context.tokens.textPrimary.withValues(
-                alpha: ZplayOpacity.borderStrong,
-              ),
-            ),
+            color: context.tokens.fill,
+            borderRadius: BorderRadius.circular(ZplayLookRadius.tag),
           ),
           child: ClipRRect(
-            borderRadius: ZplayRadius.xsAll,
+            borderRadius: BorderRadius.circular(
+              ZplayLookRadius.inside(ZplayLookRadius.tag, 5),
+            ),
             child: Image.asset(
               assetPath,
               width: 30,
@@ -2953,18 +3201,13 @@ class _AddonSourceIcon extends StatelessWidget {
         height: 40,
         padding: const EdgeInsets.all(ZplaySpacing.s4),
         decoration: BoxDecoration(
-          color: context.tokens.textPrimary.withValues(
-            alpha: ZplayOpacity.borderFaint,
-          ),
-          borderRadius: ZplayRadius.smAll,
-          border: Border.all(
-            color: context.tokens.textPrimary.withValues(
-              alpha: ZplayOpacity.borderStrong,
-            ),
-          ),
+          color: context.tokens.fill,
+          borderRadius: BorderRadius.circular(ZplayLookRadius.tag),
         ),
         child: ClipRRect(
-          borderRadius: ZplayRadius.xsAll,
+          borderRadius: BorderRadius.circular(
+            ZplayLookRadius.inside(ZplayLookRadius.tag, ZplaySpacing.s4),
+          ),
           child: CachedNetworkImage(
             imageUrl: logoUrl,
             cacheManager: AppImageCache.manager,
@@ -2973,9 +3216,7 @@ class _AddonSourceIcon extends StatelessWidget {
             height: 32,
             fit: BoxFit.contain,
             placeholder: (context, url) => Container(
-              color: context.tokens.textPrimary.withValues(
-                alpha: ZplayOpacity.borderFaint,
-              ),
+              color: context.tokens.fill,
               child: Center(
                 child: SizedBox(
                   width: 14,
@@ -3002,13 +3243,8 @@ class _AddonSourceIcon extends StatelessWidget {
       width: 40,
       height: 40,
       decoration: BoxDecoration(
-        color: AppThemeService.currentTokens.accent.withValues(
-          alpha: ZplayOpacity.overlayHover,
-        ),
-        borderRadius: ZplayRadius.smAll,
-        border: Border.all(
-          color: AppThemeService.currentTokens.accent.withValues(alpha: 0.3),
-        ),
+        color: AppThemeService.currentTokens.accentSubtle,
+        borderRadius: BorderRadius.circular(ZplayLookRadius.tag),
       ),
       child: Center(
         child: Text(
@@ -3028,35 +3264,16 @@ class _AddonSourceIcon extends StatelessWidget {
 /// The row's own action, as a real focus target.
 ///
 /// The `InkWell` that was this whole control is pointer-only in effect: it
-/// installs a focus node, but nothing can move focus onto it (see
-/// [_SourceCardState._onRowKeyEvent]) and it drew nothing when focus
+/// installs a focus node, but nothing could move focus onto it and it drew nothing when focus
 /// was on it, so on a television the button did not exist. It is now the house
 /// pair - [FocusableCard] for the node and the `ActivateIntent` binding,
-/// [CardFocusRing] for the one indicator - with the `InkWell` kept inside for
+/// the focus ring for the one indicator - with the `InkWell` kept inside for
 /// its shape and ripple and cooled with [ExcludeFocus], the same way
 /// `player_loading_overlay.dart` rings the player's two escape actions.
 class _CopyMagnetButton extends StatefulWidget {
   final String magnetUrl;
 
-  /// Supplied by the row, which owns the stop so it can hand the remote into it.
-  final FocusNode? focusNode;
-
-  /// Whether the remote is on this button.
-  ///
-  /// Handed in rather than read from the button's own focus state, and that is
-  /// load bearing. The row's ring stands down while the remote is here - the row's
-  /// node still reports focus either way, because `hasFocus` counts descendants -
-  /// and that flip rebuilds this subtree, `CardFocusRing` building a different
-  /// tree lit than unlit. A ring read from inside would therefore be reset by the
-  /// very transition that lights it; the row computes the answer above that
-  /// flip.
-  final bool focused;
-
-  const _CopyMagnetButton({
-    required this.magnetUrl,
-    this.focusNode,
-    required this.focused,
-  });
+  const _CopyMagnetButton({required this.magnetUrl});
 
   @override
   State<_CopyMagnetButton> createState() => _CopyMagnetButtonState();
@@ -3105,7 +3322,11 @@ class _CopyMagnetButtonState extends State<_CopyMagnetButton> {
         ),
         backgroundColor: context.tokens.surfaceRaised,
         behavior: SnackBarBehavior.floating,
-        shape: const RoundedRectangleBorder(borderRadius: ZplayRadius.smAll),
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.all(
+            Radius.circular(ZplayLookRadius.control),
+          ),
+        ),
         duration: const Duration(seconds: 2),
       ),
     );
@@ -3114,59 +3335,41 @@ class _CopyMagnetButtonState extends State<_CopyMagnetButton> {
   @override
   Widget build(BuildContext context) {
     return FocusableCard(
-      focusNode: widget.focusNode,
       onTap: _copy,
-      builder: (context, _) => CardFocusRing(
-        focused: widget.focused,
-        // The button is a circle, so the ring has to be one too.
-        radius: ZplayRadius.fullAll,
-        child: ExcludeFocus(
-          child: MouseRegion(
-            onEnter: (_) => setState(() => _hovered = true),
-            onExit: (_) => setState(() => _hovered = false),
-            child: Tooltip(
-              message: _copied ? 'Copied!' : 'Copy Magnet Link',
-              child: Material(
-                color: Colors.transparent,
-                child: InkWell(
-                  onTap: _copy,
-                  borderRadius: ZplayRadius.mdAll,
-                  child: AnimatedContainer(
+      builder: (context, _) => ExcludeFocus(
+        child: MouseRegion(
+          onEnter: (_) => setState(() => _hovered = true),
+          onExit: (_) => setState(() => _hovered = false),
+          child: Tooltip(
+            message: _copied ? 'Copied!' : 'Copy Magnet Link',
+            child: Material(
+              color: Colors.transparent,
+              child: InkWell(
+                onTap: _copy,
+                borderRadius: BorderRadius.circular(ZplayLookRadius.control),
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 200),
+                  width: 36,
+                  height: 36,
+                  decoration: BoxDecoration(
+                    color: _copied
+                        ? context.tokens.success.withValues(alpha: 0.2)
+                        : (_hovered
+                              ? context.tokens.info.withValues(alpha: 0.18)
+                              : context.tokens.fill),
+                    shape: BoxShape.circle,
+                  ),
+                  child: AnimatedSwitcher(
                     duration: const Duration(milliseconds: 200),
-                    width: 36,
-                    height: 36,
-                    decoration: BoxDecoration(
+                    child: Icon(
+                      _copied ? Icons.check_rounded : Icons.link_rounded,
+                      key: ValueKey(_copied),
                       color: _copied
-                          ? context.tokens.success.withValues(alpha: 0.2)
+                          ? context.tokens.success
                           : (_hovered
-                                ? context.tokens.info.withValues(alpha: 0.18)
-                                : context.tokens.textPrimary.withValues(
-                                    alpha: ZplayOpacity.borderSubtle,
-                                  )),
-                      shape: BoxShape.circle,
-                      border: Border.all(
-                        color: _copied
-                            ? context.tokens.success.withValues(alpha: 0.5)
-                            : (_hovered
-                                  ? context.tokens.info.withValues(alpha: 0.4)
-                                  : context.tokens.textPrimary.withValues(
-                                      alpha: ZplayOpacity.borderDefault,
-                                    )),
-                        width: 1,
-                      ),
-                    ),
-                    child: AnimatedSwitcher(
-                      duration: const Duration(milliseconds: 200),
-                      child: Icon(
-                        _copied ? Icons.check_rounded : Icons.link_rounded,
-                        key: ValueKey(_copied),
-                        color: _copied
-                            ? context.tokens.success
-                            : (_hovered
-                                  ? context.tokens.info
-                                  : context.tokens.textSecondary),
-                        size: 18,
-                      ),
+                                ? context.tokens.info
+                                : context.tokens.textSecondary),
+                      size: 18,
                     ),
                   ),
                 ),
@@ -3216,17 +3419,12 @@ class _ShimmerCardState extends State<_ShimmerCard>
         return Container(
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
-            color: context.tokens.surface.withValues(alpha: 0.5),
-            borderRadius: ZplayRadius.smAll,
-            border: Border.all(
-              color: context.tokens.textPrimary.withValues(
-                alpha: ZplayOpacity.borderFaint,
-              ),
-            ),
+            color: context.tokens.surface,
+            borderRadius: BorderRadius.circular(ZplayLookRadius.card),
           ),
           child: Row(
             children: [
-              _shimmerBox(40, 40, 10),
+              _shimmerBox(40, 40, ZplayLookRadius.tag),
               const SizedBox(width: ZplaySpacing.s12),
               Expanded(
                 child: Column(
@@ -3336,13 +3534,8 @@ class _EmptySourcesStateWidgetState extends State<_EmptySourcesStateWidget>
         horizontal: ZplaySpacing.s24,
       ),
       decoration: BoxDecoration(
-        color: context.tokens.surfaceRaised.withValues(alpha: 0.94),
-        border: Border.all(
-          color: context.tokens.textPrimary.withValues(
-            alpha: ZplayOpacity.borderDefault,
-          ),
-        ),
-        borderRadius: ZplayRadius.lgAll,
+        color: context.tokens.surfaceRaised,
+        borderRadius: BorderRadius.circular(ZplayLookRadius.card),
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -3351,12 +3544,7 @@ class _EmptySourcesStateWidgetState extends State<_EmptySourcesStateWidget>
             padding: const EdgeInsets.all(ZplaySpacing.s16),
             decoration: BoxDecoration(
               shape: BoxShape.circle,
-              color: context.tokens.accent.withValues(
-                alpha: ZplayOpacity.borderMedium,
-              ),
-              border: Border.all(
-                color: context.tokens.accent.withValues(alpha: 0.3),
-              ),
+              color: context.tokens.accentSubtle,
             ),
             child: Icon(
               Icons.radar_rounded,
@@ -3399,19 +3587,10 @@ class _EmptySourcesStateWidgetState extends State<_EmptySourcesStateWidget>
                   vertical: 12,
                 ),
                 decoration: BoxDecoration(
-                  borderRadius: ZplayRadius.xlAll,
+                  borderRadius: BorderRadius.circular(ZplayLookRadius.control),
                   gradient: LinearGradient(
                     colors: [context.tokens.accent, context.tokens.success],
                   ),
-                  boxShadow: isHovering
-                      ? [
-                          BoxShadow(
-                            color: context.tokens.accent.withValues(alpha: 0.4),
-                            blurRadius: 16,
-                            offset: const Offset(0, 4),
-                          ),
-                        ]
-                      : [],
                 ),
                 child: AnimatedScale(
                   scale: isHovering ? 1.05 : 1.0,
@@ -3441,22 +3620,6 @@ class _EmptySourcesStateWidgetState extends State<_EmptySourcesStateWidget>
       ),
     );
 
-    // The glass card — blur is static, not animated
-    final glassCard = Container(
-      width: double.infinity,
-      decoration: BoxDecoration(
-        borderRadius: ZplayRadius.lgAll,
-        boxShadow: [
-          BoxShadow(
-            color: context.tokens.bg.withValues(alpha: 0.3),
-            blurRadius: 30,
-            offset: const Offset(0, 10),
-          ),
-        ],
-      ),
-      child: cardContent,
-    );
-
     // Only the initial fade/scale is animated (runs once, then stops)
     return AnimatedBuilder(
       animation: _fadeAnim,
@@ -3466,7 +3629,7 @@ class _EmptySourcesStateWidgetState extends State<_EmptySourcesStateWidget>
           child: Transform.scale(scale: _scaleAnim.value, child: child),
         );
       },
-      child: glassCard,
+      child: cardContent,
     );
   }
 }

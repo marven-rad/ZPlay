@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../services/theme/design_tokens.dart';
 import 'horizontal_edge_fade.dart';
 import 'focusable_card.dart';
+import 'visor.dart';
 
 /// One option in a [TabStrip].
 @immutable
@@ -24,7 +25,7 @@ class TabStripOption<T> {
 /// labels read as a row of buttons sitting on the page. These are an overlay
 /// on the content beneath them, like the shell's own destinations: a pill at
 /// rest is nothing but its label, the selected one carries a short accent bar
-/// underneath it, and [CardFocusRing] is the only edge any pill ever draws.
+/// underneath it, and the focus ring is the only edge any pill ever draws.
 ///
 /// **Why this is not [SegmentedTabs].** `SegmentedTabs` is structurally an
 /// equal-width control: it clamps its track to the available width and divides it
@@ -169,7 +170,6 @@ class _TabStripState<T> extends State<TabStrip<T>> {
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
-    final duration = _motionDuration;
 
     return Semantics(
       container: true,
@@ -200,7 +200,6 @@ class _TabStripState<T> extends State<TabStrip<T>> {
                         option: widget.options[i],
                         selected: widget.options[i].value == widget.selected,
                         height: widget.height,
-                        duration: duration,
                         tokens: tokens,
                         onSelected: () =>
                             widget.onSelected(widget.options[i].value),
@@ -219,15 +218,14 @@ class _TabStripState<T> extends State<TabStrip<T>> {
 /// One pill: label, optional icon, and the whole hit target.
 ///
 /// The pill is an overlay on the page rather than a control drawn on it, so it
-/// paints no fill at rest and none when selected either: the accent bar under
+/// paints no fill at rest and none when selected either: the accent visor under
 /// the label ([_underline]) and the label's own brightness are what say which
-/// option is chosen, and [CardFocusRing] is the only edge it ever draws.
+/// option is chosen, and the focus ring is the only edge it ever draws.
 class _Pill<T> extends StatelessWidget {
   const _Pill({
     required this.option,
     required this.selected,
     required this.height,
-    required this.duration,
     required this.tokens,
     required this.onSelected,
   });
@@ -235,7 +233,6 @@ class _Pill<T> extends StatelessWidget {
   final TabStripOption<T> option;
   final bool selected;
   final double height;
-  final Duration duration;
   final ZplayTokens tokens;
   final VoidCallback onSelected;
 
@@ -252,56 +249,52 @@ class _Pill<T> extends StatelessWidget {
       onTap: onSelected,
       child: FocusableCard(
         onTap: onSelected,
-        builder: (context, state) => CardFocusRing(
-          focused: state.focused,
-          radius: ZplayRadius.fullAll,
-          child: Container(
-            height: height,
-            padding: const EdgeInsets.symmetric(horizontal: ZplaySpacing.s16),
-            decoration: _surface,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (option.icon != null) ...[
-                  Icon(
-                    option.icon,
-                    size: ZplaySpacing.s16,
-                    color: _iconColor(state),
-                  ),
-                  const SizedBox(width: ZplaySpacing.s8),
-                ],
-                // The label and its bar, in a `Stack` that holds nothing but
-                // `Positioned` children. The bar is anchored to the *label's*
-                // box rather than to the pill's, so it needs a parent with a
-                // box of its own: the label carries the bar, not the pill, which
-                // is what lets the selected pill keep exactly the resting pill's
-                // box and leaves the glyph where it was.
-                Stack(
-                  alignment: Alignment.bottomLeft,
-                  children: [
-                    // The label, with room below it for the bar. The padding is
-                    // what gives the bar somewhere to sit *inside* the stack: a
-                    // `Positioned` child never contributes to a `Stack`'s size,
-                    // so a bar hung below a text-only stack is drawn outside it
-                    // and clipped away. That is why the bar measured at exactly
-                    // the right rect and still never appeared.
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: ZplaySpacing.s4),
-                      child: Text(
-                        option.label,
-                        maxLines: 1,
-                        softWrap: false,
-                        overflow: TextOverflow.ellipsis,
-                        style: ZplayType.label.toStyle(
-                          color: _labelColor(state),
-                        ),
+        builder: (context, state) => Container(
+          height: height,
+          padding: const EdgeInsets.symmetric(horizontal: ZplaySpacing.s16),
+          decoration: _surface,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (option.icon != null) ...[
+                Icon(
+                  option.icon,
+                  size: ZplaySpacing.s16,
+                  color: _iconColor(state),
+                ),
+                const SizedBox(width: ZplaySpacing.s8),
+              ],
+              // The label and its bar, in a `Stack` that holds nothing but
+              // `Positioned` children. The bar is anchored to the *label's*
+              // box rather than to the pill's, so it needs a parent with a
+              // box of its own: the label carries the bar, not the pill, which
+              // is what lets the selected pill keep exactly the resting pill's
+              // box and leaves the glyph where it was.
+              Stack(
+                alignment: Alignment.bottomLeft,
+                children: [
+                  // The label, with room below it for the bar. The padding is
+                  // what gives the bar somewhere to sit *inside* the stack: a
+                  // `Positioned` child never contributes to a `Stack`'s size,
+                  // so a bar hung below a text-only stack is drawn outside it
+                  // and clipped away. That is why the bar measured at exactly
+                  // the right rect and still never appeared.
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: ZplaySpacing.s4),
+                    child: Text(
+                      option.label,
+                      maxLines: 1,
+                      softWrap: false,
+                      overflow: TextOverflow.ellipsis,
+                      style: ZplayType.label.toStyle(
+                        color: _labelColor(state),
                       ),
                     ),
-                    _underline(),
-                  ],
-                ),
-              ],
-            ),
+                  ),
+                  _underline(),
+                ],
+              ),
+            ],
           ),
         ),
       ),
@@ -327,7 +320,7 @@ class _Pill<T> extends StatelessWidget {
   /// buttons: the prototype's own switcher pill is a filled chip with no
   /// `border` rule at all, so a line here is a second edge the control never
   /// needed. Transparent reserves the space and paints nothing, leaving
-  /// [CardFocusRing] the only line a pill draws; a border beside it is the ghost
+  /// the focus ring the only line a pill draws; a border beside it is the ghost
   /// border inside the shape.
   static final BoxDecoration _surface = BoxDecoration(
     color: Colors.transparent,
@@ -335,40 +328,19 @@ class _Pill<T> extends StatelessWidget {
     border: Border.all(color: Colors.transparent),
   );
 
-  /// The selection mark: a short accent bar under the label.
+  /// The selection mark: the accent visor under the label.
   ///
   /// `Positioned`, so it is decoration over the label rather than part of it.
   /// It cannot widen the label, push it off centre or move the glyph, which is
-  /// why it can exist on the selected pill without that pill changing shape. It
-  /// is full-bleed across the label's width - `bottom` is the only inset that
-  /// is not a zero - so a label that has been ellipsised brings its shorter bar
-  /// with it.
-  ///
-  /// [ZplayMotion] drives the change. Losing selection collapses the bar to
-  /// nothing and gaining it grows one out of the label's centre, so the accent
-  /// travels between pills instead of blinking out of one and back into
-  /// another. [duration] arrives already collapsed when the platform asks for
-  /// reduced motion, which keeps the curve and drops the wait.
+  /// why it can exist on the selected pill without that pill changing shape.
+  /// The [Visor] grows out of its centre when [selected] turns on and collapses
+  /// when it turns off, including under reduced motion.
   Widget _underline() => Positioned(
     left: ZplaySpacing.s0,
     right: ZplaySpacing.s0,
     bottom: ZplaySpacing.s0,
-    child: TweenAnimationBuilder<double>(
-      tween: Tween<double>(end: selected ? 1 : 0),
-      duration: duration,
-      curve: ZplayMotion.emphasized,
-      builder: (context, t, child) => Opacity(
-        opacity: t,
-        child: Transform.scale(
-          scaleX: t,
-          alignment: Alignment.center,
-          child: child,
-        ),
-      ),
-      child: DecoratedBox(
-        decoration: BoxDecoration(color: tokens.accent),
-        child: const SizedBox(height: ZplaySpacing.s2),
-      ),
+    child: Center(
+      child: Visor(on: selected, color: tokens.accent),
     ),
   );
 
